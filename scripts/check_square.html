@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>方体数字边缘检查</title>
+<script src="../ui/clock.js"></script>
+<body>
+<script>
+const canvas = document.createElement('canvas');
+const clock = TickFlow.create(canvas);
+const failures = [];
+let checks = 0;
+const samples = [];
+for (const fatness of [27, 0, 25, 50, 75, 100]) {
+  const fat = fatness * 0.045;
+  const r = 10.4 + fat / 2;
+  const step = 70 + fat;
+  const offset = 51 + fat / 2;
+  clock.applyAppearance({fatness, digitStyle:'square', waveStrength:23, waterColor:'white'});
+  for (const text of ['1919','1616','1915','0234','5678','9695','1111','2399']) {
+    const date = new Date(2026,11,19,19,15,45);
+    date.getHours = () => +text.slice(0,2);
+    date.getMinutes = () => +text.slice(2);
+    clock.draw(date);
+    const scale = canvas.width / 400;
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    const image = document.createElement('canvas');
+    image.width = canvas.width;
+    image.height = canvas.height;
+    const out = image.getContext('2d');
+    out.fillStyle='#bedaE1';
+    out.fillRect(0,0,image.width,image.height);
+    out.drawImage(canvas,0,0);
+    if (fatness===27 && ['1919','1616'].includes(text)) samples.push(image.toDataURL());
+    for (const [i,cx] of [200-offset-step,200-offset,200+offset,200+offset+step].entries()) {
+      const left=(cx-19-r)*scale, right=(cx+19+r)*scale;
+      const top=(51-r)*scale, bottom=(119+r)*scale;
+      const digit=text[i];
+      const bounds=[Infinity,0,Infinity,0];
+      function verify(name, got, expected) {
+        checks++;
+        if (Math.abs(got-expected)>1.01) failures.push([fatness,text,i,digit,name,got,expected]);
+      }
+      for(let y=Math.floor(top)-3; y<bottom+3; y++){
+        let lo=Infinity, hi=0;
+        for(let x=Math.floor(left)-3; x<right+3; x++){
+          if(pixels[(y*canvas.width+x)*4+3]<128) continue;
+          lo=Math.min(lo,x);
+          hi=x+1;
+        }
+        if(hi){
+          bounds[0]=Math.min(bounds[0],lo);
+          bounds[1]=Math.max(bounds[1],hi);
+          bounds[2]=Math.min(bounds[2],y);
+          bounds[3]=y+1;
+        }
+        if(y===Math.floor(51*scale) && '23567'.includes(digit)) {
+          if('237'.includes(digit)) verify('top-left',lo,left);
+          if('56'.includes(digit)) verify('top-right',hi,right-(digit==='6'?5:0)*scale);
+        }
+        if(y===Math.floor(119*scale) && '12359'.includes(digit)) {
+          if('1359'.includes(digit)) verify('bottom-left',lo,left+({1:8,9:5}[digit]??0)*scale);
+          if('12'.includes(digit)) verify('bottom-right',hi,right-(digit==='1'?8:0)*scale);
+        }
+      }
+      // 1 的右沿由底脚决定，左沿由斜笔决定。6 和 9 的主体宽度不变。
+      const rightEdge = digit==='1' ? right-8*scale : right;
+      [left,rightEdge,top,bottom].forEach((v,j)=>verify(['left','right','top','bottom'][j],bounds[j],v));
+      out.strokeStyle='#e44a43';
+      out.lineWidth=1;
+      out.strokeRect(left-1.5,top-1.5,rightEdge-left+3,bottom-top+3);
+    }
+    if([27,100].includes(fatness)) {
+      samples.push(image.toDataURL());
+      document.body.append(image);
+    }
+  }
+}
+const report=document.createElement('pre');
+report.textContent=JSON.stringify({checks,failures});
+document.body.prepend(report);
+if(location.hash==='#export') document.body.textContent=report.textContent+'|'+samples.join('|');
+</script>

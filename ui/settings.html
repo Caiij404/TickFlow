@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TickFlow 设置</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #11141b; --panel: #1a1f29; --line: #2b313d;
+      --text: #f3f6fc; --muted: #a0aaba; --accent: #76e2d0; --danger: #ff999a;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display:none !important; }
+    body { margin:0 auto; padding:0 24px 18px; max-width:760px; background:var(--bg);
+      color:var(--text); font:14px/1.45 "Segoe UI Variable Text","Microsoft YaHei UI",sans-serif; }
+    button,input,select { font:inherit; color:inherit; cursor:pointer; }
+    button { border:0; background:none; padding:0; }
+    button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+    svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
+    header,nav,.row,.sec-head,.sc-row,.set-row,footer { display:flex; align-items:center; gap:12px; }
+    header { height:64px; gap:10px; }
+    header svg { color:var(--accent); width:26px; height:26px; }
+    h1,h2,p { margin:0; }
+    h1 { font-size:19px; font-weight:650; letter-spacing:-.5px; }
+    h2 { font-size:15px; font-weight:600; }
+    #status { color:var(--muted); font-size:12px; margin-left:auto; }
+    #status::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--accent); margin:0 7px 2px 0; }
+    #status.error,#scMsg,.fail-tag { color:var(--danger); }
+    #status.error::before { background:var(--danger); }
+    nav { border-bottom:1px solid var(--line); gap:30px; margin-bottom:18px; }
+    nav button { position:relative; display:flex; align-items:center; gap:8px; font-weight:550; height:41px; color:var(--muted); padding:0 2px 10px; }
+    nav button[aria-pressed=true], .link-btn, #scMsg.ok { color:var(--accent); }
+    nav button[aria-pressed=true]::after { content:""; position:absolute; bottom:-1px; height:2px; background:currentColor; inset-inline:0; }
+    nav button:hover,.mini-btn:hover,.link-btn:hover { color:white; }
+    #stage { position:relative; display:grid; place-items:center; overflow:hidden; height:164px;
+      border-radius:14px; background:linear-gradient(167deg,#364875,#91adcc 57%,#efc5b0); }
+    #stage.night { background:linear-gradient(155deg,#111a34,#314770 58%,#876779); }
+    #landscape { position:absolute; width:100%; height:100%; inset:0; stroke:none; }
+    .night #landscape { opacity:.55; }
+    #preview { position:relative; width:356px; max-width:80%; }
+    .caption,#backdrop { position:absolute; color:white; font-size:11.5px; }
+    .caption { top:12px; left:15px; letter-spacing:1px; }
+    #backdrop { right:12px; top:10px; display:grid; place-items:center; width:30px; height:30px; border-radius:9px; background:#11192955; }
+    #backdrop:hover { background:#111929a0; }
+    #transport { display:flex; align-items:center; gap:14px; width:100%; height:44px; padding:0 5px; margin-bottom:4px; }
+    #transport button { color:var(--muted); font-size:12px; }
+    #transport button:not(:disabled) { color:var(--accent); }
+    #transport button:disabled { cursor:default; }
+    #second { font:13px Consolas,monospace; font-variant-numeric:tabular-nums; }
+    input[type=range] { appearance:none; height:22px; min-width:60px; margin:0; flex:1; background:none; }
+    input::-webkit-slider-runnable-track { height:4px; border-radius:3px; background:linear-gradient(to right,var(--accent) var(--fill),#353e4d var(--fill)); }
+    input::-webkit-slider-thumb { appearance:none; width:14px; height:14px; margin-top:-5px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px #172327; }
+    #transport input::-webkit-slider-thumb { width:10px; height:10px; margin-top:-3px; }
+    #transport input::-webkit-slider-runnable-track { height:3px; }
+    .sec-head,footer { justify-content:space-between; }
+    .sec-head { min-height:32px; margin-bottom:10px; }
+    .link-btn,.mini-btn { font-size:12px; }
+    .choices,.swatches { display:flex; gap:10px; }
+    .choices button,.swatch,.key-btn,select { background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+    .choices button { flex:1; display:flex; align-items:center; gap:16px; padding:14px 16px; font-weight:550; }
+    .choices button svg { width:47px; height:26px; stroke-width:5; stroke-linecap:square; stroke-linejoin:miter; }
+    .choices button:last-child svg { stroke-linecap:round; stroke-linejoin:round; }
+    .choices button::after { content:""; margin-left:auto; width:14px; height:14px; border-radius:50%; border:1px solid #657284; }
+    .choices button[aria-checked=true]::after { background:var(--accent); box-shadow:inset 0 0 0 3px #163036; border-color:var(--accent); }
+    .swatch:hover,.choices button:hover,.key-btn:hover { border-color:#738499; }
+    .choices button[aria-checked=true],.swatch[aria-checked=true],.recording { border-color:var(--accent); background:#183033; color:var(--accent); }
+    .row { height:54px; gap:18px; }
+    #viewEffects .row { height:46px; }
+    .row label { width:76px; }
+    #viewEffects:has(#paperOverflow) .row { height:37px; }
+    #paperSwatches .swatch { padding:6px 0 5px; gap:4px; }
+    .row label:has(+ .switch) { width:auto; cursor:pointer; }
+    output { font:14px Consolas,monospace; color:var(--accent); text-align:right; width:47px; }
+    .color-label { margin:6px 0 10px; }
+    .swatches { gap:8px; margin-bottom:9px; }
+    .swatch { flex:1; display:grid; place-items:center; padding:10px 0 8px; gap:7px; color:#c6cfdb; font-size:12px; }
+    .chip { width:30px; height:27px; background:var(--c); border-radius:7px; box-shadow:inset 0 0 0 1px #ffffff30; }
+    .liquid { background:linear-gradient(165deg,#e6ffff,#81f3e5 28%,#148ddb 90%); }
+    .holo { background:linear-gradient(65deg,#71f4d4,#46d6f7,#928aff,#f4a7dc,#ffcfad); }
+    .mode { display:flex; align-items:center; gap:12px; margin-bottom:5px; }
+    #themes { display:flex; gap:5px; padding:4px; background:var(--panel); border-radius:11px; }
+    #themes button { padding:7px 14px; display:flex; align-items:center; gap:8px; border-radius:8px; color:var(--muted); }
+    #themes button[aria-pressed=true] { color:var(--accent); background:#213f43; }
+    #themes button:hover { color:white; }
+    #modeDescription { font-size:12px; color:var(--muted); margin:4px 0 10px; }
+    #paperSwatches .chip { width:54px; height:24px; border-radius:6px; }
+    .mode p,.hint,.set-text p,.sub,footer { color:var(--muted); font-size:12px; }
+    .mode p,.set-text p { margin-top:3px; }
+    #windPreview { margin-left:auto; }
+    #windPreview[hidden] + #resetEffect { margin-left:auto; }
+    select { padding:5px; }
+    .set-row,.sc-row { min-height:56px; border-bottom:1px solid var(--line); }
+    .sc-row { min-height:47px; }
+    .sc-row { flex-wrap:wrap; padding:6px 0; }
+    .fail-tag { font-size:12px; }
+    .switch { margin-left:auto; flex:none; width:40px; height:22px; padding:3px; border-radius:20px; background:#414955; }
+    .switch::after { display:block; content:""; width:16px; height:16px; background:white; border-radius:50%; transition:transform .16s; }
+    .switch[aria-checked=true] { background:var(--accent); }
+    .switch[aria-checked=true]::after { transform:translateX(18px); background:#123334; }
+    #viewMain section + section { margin-top:14px; }
+    #viewMain .sec-head { margin-bottom:4px; }
+    #scMsg:empty { min-height:10px; padding:0; }
+    #scaleRange { min-width:90px; }
+    #resetScale { min-width:60px; }
+    .sc-name { flex:1; }
+    .key-btn { font:14px Consolas,"Microsoft YaHei UI",monospace; min-width:150px; padding:7px; border-radius:7px; }
+    .mini-btn { color:var(--muted); }
+    button:disabled { opacity:.6; }
+    #scMsg { min-height:26px; padding-top:5px; font-size:12px; }
+    #quitBtn { color:var(--danger); padding:7px 12px; border:1px solid #623b42; border-radius:8px; }
+    @media(max-height:610px) { #stage {height:135px} header {height:52px} .row {height:46px} #preview {width:310px} }
+  </style>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2M4 16q4-2 8 1t8-1"/></svg>
+    <h1 id="pageTitle">TickFlow</h1>
+    <span id="status" role="status">自动保存</span>
+  </header>
+  <nav aria-label="设置分类">
+    <button id="navAppearance" data-view="viewAppearance" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h2v4m5-4h3v4h-3z"/></svg>钟面外观</button>
+    <button id="navEffects" data-view="viewEffects" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 7q5-4 10 0t10 0M2 12q5-4 10 0t10 0M2 17q5-4 10 0t10 0"/></svg>读秒动效</button>
+    <button id="navMain" data-view="viewMain" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>通用设置</button>
+  </nav>
+  <div id="demo">
+    <div id="stage">
+      <svg id="landscape" viewBox="0 0 552 164" preserveAspectRatio="none" aria-hidden="true">
+        <circle cx="463" cy="63" r="20" fill="#fff4d9" opacity=".9"/>
+        <path fill="#687dad" opacity=".6" d="M0 56L47 84 71 76 139 111 252 133 368 111 397 96 423 102 460 87 478 90 538 60 552 66V164H0Z"/>
+        <path fill="#475b8d" d="M0 71L46 96 66 92 109 117 171 123 214 144 377 130 433 108 459 111 526 87 552 75V164H0Z"/>
+        <path fill="#293d64" d="M0 102L26 107 82 131 129 136 190 151 300 150 434 136 510 107 552 102V164H0Z"/>
+        <path fill="#162741" d="M0 121L62 144 125 157 245 164H0ZM552 120L484 145 359 164H552Z"/>
+      </svg>
+      <canvas id="preview" aria-label="钟面预览"></canvas>
+      <span class="caption">效果预览</span>
+      <button id="backdrop" title="切换预览背景" aria-label="深色预览背景" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/></svg></button>
+    </div>
+    <div id="transport">
+      <span id="second"></span>
+      <input type="range" id="scrub" min="0" max="59.99" step=".01" aria-label="预览秒数，不影响桌面时间">
+      <button id="resume" disabled>跟随时间</button>
+    </div>
+  </div>
+  <main id="viewAppearance">
+    <div class="sec-head"><h2>数字字形</h2><button id="resetAppearanceBtn" class="link-btn">重置钟面</button></div>
+    <div class="choices" role="radiogroup" aria-label="数字字形">
+      <button data-style="square" role="radio"><svg viewBox="-4 -4 54 34"><path d="M4 0H14L18 4V22L14 26H4L0 22V4Z M28 0H42V13H28V26H42"/></svg>方正切角</button>
+      <button data-style="round" role="radio"><svg viewBox="-4 -4 54 34"><rect x="0" y="0" width="18" height="26" rx="9"/><path d="M28 5C31 -4 46 -1 42 9Q41 11 35 15Q28 20 28 26H43"/></svg>柔和圆体</button>
+    </div>
+    <div id="faceControls"></div>
+  </main>
+  <main id="viewEffects" hidden>
+    <div class="mode">
+      <div id="themes" role="group" aria-label="读秒主题"></div>
+      <button id="windPreview" class="link-btn" hidden>预览阵风</button>
+      <button id="resetEffect" class="link-btn">重置动效</button>
+    </div>
+    <p id="modeDescription"></p>
+    <div id="effectControls"></div>
+  </main>
+  <main id="viewMain" hidden>
+    <section>
+      <h2>桌面时钟</h2>
+      <div class="set-row">
+        <div class="set-text"><label for="scaleRange">数字大小</label><p>等比缩放 50% – 200%</p></div>
+        <input id="scaleRange" type="range" min="50" max="200" step="1">
+        <output id="scaleValue" for="scaleRange"></output>
+        <button id="resetScale" class="link-btn">恢复原大小</button>
+      </div>
+      <div class="set-row"><div class="set-text">窗口置顶<p>让时钟显示在其他普通窗口上方。</p></div>
+        <button class="switch" id="swTopmost" role="switch" aria-label="窗口置顶"></button></div>
+      <div class="set-row"><div class="set-text">锁定时钟<p>锁定后鼠标点击会穿透时钟。可从托盘、快捷键或此处解锁。</p></div>
+        <button class="switch" id="swLock" role="switch" aria-label="锁定时钟"></button></div>
+    </section>
+    <section>
+      <div class="sec-head"><h2>全局快捷键</h2><button class="link-btn" id="resetBtn">恢复默认</button></div>
+      <p class="hint">点击按键框后，按住 Ctrl、Alt 或 Shift 再按一个主键。按 Esc 取消录制。</p>
+      <div id="scList"></div>
+      <div id="scMsg" role="status"></div>
+    </section>
+    <footer>关闭设置后，桌面时钟继续运行。<button id="quitBtn">退出应用</button></footer>
+  </main>
+  <script src="clock.js"></script>
+  <script>
+    (function () {
+      const tauri = window.__TAURI__;
+      const invoke = tauri && tauri.core && tauri.core.invoke;
+      const listen = tauri && tauri.event && tauri.event.listen;
+
+
+      // KeyboardEvent.code -> 快捷键记号（与 Rust 侧 Shortcut 解析器一致）
+      const CODE_MAP = {
+        Space: 'Space', Tab: 'Tab', Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete',
+        Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+        ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight',
+        Minus: 'Minus', Equal: 'Equal', BracketLeft: 'BracketLeft', BracketRight: 'BracketRight',
+        Backslash: 'Backslash', Semicolon: 'Semicolon', Quote: 'Quote', Backquote: 'Backquote',
+        Comma: 'Comma', Period: 'Period', Slash: 'Slash'
+      };
+      const MODIFIER_CODES = new Set([
+        'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ShiftLeft', 'ShiftRight', 'MetaLeft', 'MetaRight',
+        'OSLeft', 'OSRight', 'CapsLock', 'NumLock', 'ScrollLock'
+      ]);
+
+      const scListEl = document.getElementById('scList');
+      const scMsgEl = document.getElementById('scMsg');
+      const swTopmost = document.getElementById('swTopmost');
+      const swLock = document.getElementById('swLock');
+      const resetBtn = document.getElementById('resetBtn');
+      const quitBtn = document.getElementById('quitBtn');
+
+      const $ = id => document.getElementById(id);
+      const { defaults, effects, normalizeAppearance } = TickFlow;
+      const previewClock = TickFlow.create($('preview'));
+      const faceControls = [
+        { key: 'fatness', label: '笔画粗细', id: 'fatRange' },
+        { key: 'outlineColor', label: '轮廓颜色', choices: TickFlow.outlines, id: 'outlineSwatches' }
+      ];
+      let state = { alwaysOnTop: true, locked: false, shortcuts: [], appearance: { ...defaults } };
+      let recording = null;
+      let pendingAppearance = null, appearanceInFlight = false, appearanceTimer = 0;
+      let scaleDraft = null, scaleFrame = 0, scaleTimer = 0;
+      let previewSecond = null;
+      let activeEffect = null;
+      let windStart = null;
+      function stopWindPreview() {
+        windStart = null;
+        $('windPreview').textContent = '预览阵风';
+        $('resume').disabled = previewSecond === null;
+        $('resume').textContent = previewSecond === null ? '跟随时间' : '回到实时';
+      }
+      $('windPreview').onclick = () => {
+        if (windStart) return stopWindPreview();
+        windStart = { at: performance.now(), minute: Math.floor(Date.now()/60000) };
+        $('windPreview').textContent = '停止预览';
+        $('resume').disabled = false;
+        $('resume').textContent = '回到实时';
+      };
+      const nav = document.querySelectorAll('nav button');
+      for (const tab of nav) {
+        tab.onclick = () => {
+          stopWindPreview();
+          if (recording !== null) cancelRecording();
+          for (const b of nav) {
+            const selected = b === tab;
+            $(b.dataset.view).hidden = !selected;
+            b.setAttribute('aria-pressed', selected);
+          }
+          $('demo').hidden = tab.dataset.view === 'viewMain';
+          window.scrollTo(0, 0);
+        };
+      }
+      $('backdrop').onclick = () => {
+        const night = $('stage').classList.toggle('night');
+        $('backdrop').setAttribute('aria-pressed', night);
+      };
+      $('scrub').oninput = () => {
+        stopWindPreview();
+        previewSecond = $('scrub').valueAsNumber;
+        $('resume').disabled = false;
+        $('resume').textContent = '回到实时';
+      };
+      $('resume').onclick = () => {
+        previewSecond = null;
+        stopWindPreview();
+      };
+
+      let lastFrame = -Infinity;
+      function preview(ms) {
+        requestAnimationFrame(preview);
+        if ($('demo').hidden || ms - lastFrame < 30) return;
+        lastFrame = ms;
+        // 独立的预览时间跨过整分，既不改变系统时间，也不影响桌面上的实例。
+        if (windStart && ms-windStart.at >= 8000) stopWindPreview();
+        const now = windStart ? new Date(windStart.minute*60000+55000+ms-windStart.at) : new Date();
+        const seconds = !windStart && previewSecond !== null
+          ? previewSecond : now.getSeconds() + now.getMilliseconds()/1000;
+        previewClock.draw(now, seconds);
+        $('second').textContent = String(Math.floor(seconds)).padStart(2, '0') + ' s';
+        if (windStart || previewSecond === null) $('scrub').value = seconds;
+        $('scrub').style.setProperty('--fill', seconds / 60 * 100 + '%');
+      }
+
+      function createControls(root, controls) {
+        root.replaceChildren();
+        for (const control of controls) {
+          const { key, label, id, choices } = control;
+          if (choices) {
+            const heading = document.createElement('div');
+            heading.textContent = label;
+            heading.className = 'color-label';
+            const group = document.createElement('div');
+            group.className = 'swatches';
+            group.id = id;
+            group.setAttribute('role', 'radiogroup');
+            group.setAttribute('aria-label', label);
+            for (const [value, preset] of Object.entries(choices)) {
+              const button = document.createElement('button');
+              button.className = 'swatch';
+              button.dataset.id = value;
+              button.setAttribute('role', 'radio');
+              const chip = document.createElement('span');
+              chip.className = 'chip ' + (preset.kind || '');
+              if (preset.colors) {
+                const stops = preset.colors.map((color, i) =>
+                  `${color} ${100*i/preset.colors.length}% ${100*(i+1)/preset.colors.length}%`);
+                chip.style.setProperty('--c', 'linear-gradient(110deg,' + stops.join(',') + ')');
+              }
+              if (preset.css) chip.style.setProperty('--c', preset.css);
+              button.append(chip, preset.name);
+              button.onclick = () => update({ [key]: value });
+              group.append(button);
+            }
+            root.append(heading, group);
+          } else {
+            const row = document.createElement('div');
+            row.className = 'row';
+            const name = document.createElement('label');
+            name.htmlFor = id;
+            name.textContent = label;
+            if (control.toggle) {
+              const button = document.createElement('button');
+              button.className = 'switch';
+              button.id = id;
+              button.setAttribute('role', 'switch');
+              button.setAttribute('aria-label', label);
+              button.onclick = () => update({ [key]: !state.appearance[key] });
+              row.append(name, button);
+              root.append(row);
+              continue;
+            }
+            const input = document.createElement('input');
+            input.type = 'range';
+            input.id = id;
+            input.min = 0;
+            input.max = 100;
+            input.oninput = () => update({ [key]: input.valueAsNumber }, 60);
+            input.onchange = () => update({ [key]: input.valueAsNumber });
+            const output = document.createElement('output');
+            output.htmlFor = id;
+            row.append(name, input, output);
+            root.append(row);
+          }
+        }
+      }
+
+      // 方向键在同一组选项内移动，Tab 跳到下一组。
+      document.addEventListener('keydown', event => {
+        if (recording || !event.target.matches('[role=radio]')) return;
+        const step = {ArrowRight:1, ArrowDown:1, ArrowLeft:-1, ArrowUp:-1}[event.key];
+        if (!step) return;
+        event.preventDefault();
+        const options = [...event.target.parentElement.children];
+        const next = options[(options.indexOf(event.target) + step + options.length) % options.length];
+        next.click();
+        next.focus();
+      });
+
+      function renderAppearance() {
+        const a = state.appearance;
+        renderScale(scaleDraft ?? a.clockScale);
+        previewClock.applyAppearance(a);
+        const mode = effects[a.secondsEffect];
+        if (activeEffect !== mode) {
+          stopWindPreview();
+          $('windPreview').hidden = a.secondsEffect !== 'confetti';
+          activeEffect = mode;
+          for (const b of $('themes').children) b.setAttribute('aria-pressed', b.dataset.effect === a.secondsEffect);
+          $('modeDescription').textContent = mode.description;
+          createControls($('effectControls'), mode.controls);
+        }
+        for (const button of document.querySelectorAll('[data-style]')) {
+          button.setAttribute('aria-checked', button.dataset.style === a.digitStyle);
+          button.tabIndex = button.dataset.style === a.digitStyle ? 0 : -1;
+        }
+        for (const control of [...faceControls, ...mode.controls]) {
+          const element = $(control.id);
+          const value = a[control.key];
+          if (control.toggle) {
+            element.setAttribute('aria-checked', value);
+          } else if (control.choices) {
+            for (const b of element.children) {
+              b.setAttribute('aria-checked', b.dataset.id === value);
+              b.tabIndex = b.dataset.id === value ? 0 : -1;
+            }
+          } else {
+            element.value = value;
+            element.style.setProperty('--fill', value + '%');
+            const formatted = control.format ? control.format(value) : value;
+            element.nextElementSibling.value = formatted;
+            element.setAttribute('aria-valuetext', formatted);
+          }
+        }
+      }
+
+      function status(message, error = false) {
+        $('status').textContent = message;
+        $('status').classList.toggle('error', error);
+      }
+
+      function update(patch, delay = 0) {
+        state.appearance = normalizeAppearance({ ...state.appearance, ...patch });
+        renderAppearance();
+        pendingAppearance = { ...state.appearance };
+        if (delay && !appearanceTimer) appearanceTimer = setTimeout(flush, delay);
+        if (!delay) flush();
+      }
+      window.addEventListener('pagehide', flush);
+      async function flush() {
+        clearTimeout(appearanceTimer);
+        appearanceTimer = 0;
+        if (!invoke || !pendingAppearance || appearanceInFlight) return;
+        const appearance = pendingAppearance;
+        pendingAppearance = null;
+        appearanceInFlight = true;
+        try {
+          const saved = await invoke('set_appearance_cmd', { appearance });
+          if (!pendingAppearance) {
+            state.appearance = normalizeAppearance(saved.appearance);
+            renderAppearance();
+            status('已保存');
+          }
+        } catch (err) {
+          const saved = await invoke('get_settings_state_cmd').catch(() => null);
+          if (saved && !pendingAppearance) {
+            state.appearance = normalizeAppearance(saved.appearance);
+            renderAppearance();
+          }
+          status('保存失败，请重试', true);
+          console.error(err);
+        } finally {
+          appearanceInFlight = false;
+          if (pendingAppearance) flush();
+        }
+      }
+      function reset(keys) {
+        update(Object.fromEntries(keys.map(key => [key, defaults[key]])));
+      }
+      function renderScale(value) {
+        const scale = $('scaleRange');
+        scale.value = value;
+        scale.style.setProperty('--fill', (value - scale.min) / (scale.max - scale.min) * 100 + '%');
+        $('scaleValue').value = value + '%';
+        scale.setAttribute('aria-valuetext', $('scaleValue').value);
+        $('resetScale').disabled = value === defaults.clockScale;
+      }
+
+      // 每个显示帧只提交最后一次输入。松手后等合成过渡结束，再保存实际尺寸。
+      function previewScale() {
+        scaleFrame = 0;
+        if (invoke && scaleDraft !== null) {
+          invoke('preview_scale_cmd', { percent: scaleDraft }).catch(console.error);
+        }
+      }
+      function commitScale() {
+        clearTimeout(scaleTimer);
+        cancelAnimationFrame(scaleFrame);
+        scaleFrame = 0;
+        if (scaleDraft === null) return;
+        const clockScale = scaleDraft;
+        scaleDraft = null;
+        update({ clockScale });
+      }
+      const scaleInput = $('scaleRange');
+      scaleInput.oninput = () => {
+        clearTimeout(scaleTimer);
+        scaleDraft = scaleInput.valueAsNumber;
+        renderScale(scaleDraft);
+        if (!scaleFrame) scaleFrame = requestAnimationFrame(previewScale);
+      };
+      scaleInput.onchange = () => {
+        clearTimeout(scaleTimer);
+        scaleTimer = setTimeout(commitScale, 95);
+      };
+      scaleInput.onblur = commitScale;
+      scaleInput.onpointercancel = commitScale;
+      window.addEventListener('pagehide', commitScale);
+      $('resetScale').onclick = () => {
+        scaleDraft = defaults.clockScale;
+        commitScale();
+      };
+      $('resetAppearanceBtn').onclick = () => reset(['digitStyle', ...faceControls.map(c => c.key)]);
+      $('resetEffect').onclick = () => reset(activeEffect.controls.map(c => c.key));
+      for (const button of document.querySelectorAll('[data-style]')) {
+        button.onclick = () => update({ digitStyle: button.dataset.style });
+      }
+      const themeIcons = {
+        water: 'M2 8q5-5 10 0t10 0M2 13q5-5 10 0t10 0M2 18q5-5 10 0t10 0',
+        confetti: 'M3 21l4-13 9 9zM6 13l5 5M12 7l1-4M16 10l5-5M18 14l4-1M5 3l1 1M20 19l1 1'
+      };
+      for (const [value, mode] of Object.entries(effects).reverse()) {
+        const b = document.createElement('button');
+        b.dataset.effect = value;
+        b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${themeIcons[value] || ''}"/></svg>`;
+        b.append(mode.name);
+        b.onclick = () => update({ secondsEffect: value });
+        $('themes').append(b);
+      }
+      createControls($('faceControls'), faceControls);
+      renderAppearance();
+      requestAnimationFrame(preview);
+      function keyTokenFromCode(code) {
+        if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+        if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+        if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+        if (/^Numpad[0-9]$/.test(code)) return code;
+        if (code === 'NumpadAdd') return 'NumpadAdd';
+        if (code === 'NumpadSubtract') return 'NumpadSubtract';
+        if (code === 'NumpadMultiply') return 'NumpadMultiply';
+        if (code === 'NumpadDivide') return 'NumpadDivide';
+        if (code === 'NumpadDecimal') return 'NumpadDecimal';
+        if (code === 'NumpadEnter') return 'Enter';
+        return CODE_MAP[code] || null;
+      }
+
+      function accelFromEvent(e) {
+        if (MODIFIER_CODES.has(e.code)) return { pending: true };
+        const mods = [];
+        if (e.ctrlKey) mods.push('Ctrl');
+        if (e.altKey) mods.push('Alt');
+        if (e.shiftKey) mods.push('Shift');
+        if (e.metaKey) mods.push('Super');
+        const token = keyTokenFromCode(e.code);
+        if (!token) return { error: '这个主键不支持，请改用字母、数字、F1–F24、方向键或常用符号键。' };
+        if (mods.length === 0) return { error: '至少要包含 Ctrl / Alt / Shift 之一。' };
+        return { accel: mods.concat(token).join('+') };
+      }
+
+      function setMsg(text, ok) {
+        scMsgEl.textContent = text || '';
+        scMsgEl.classList.toggle('ok', !!ok && !!text);
+      }
+
+      function render() {
+        swTopmost.setAttribute('aria-checked', String(!!state.alwaysOnTop));
+        swLock.setAttribute('aria-checked', String(!!state.locked));
+
+        scListEl.textContent = '';
+        for (const item of state.shortcuts) {
+          const row = document.createElement('div');
+          row.className = 'sc-row';
+
+          const name = document.createElement('div');
+          name.className = 'sc-name';
+          const t = document.createElement('div');
+          t.className = 't';
+          t.textContent = item.label;
+          name.appendChild(t);
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'key-btn';
+          btn.dataset.action = item.action;
+          if (recording === item.action) {
+            btn.classList.add('recording');
+            btn.textContent = '请按下新组合键…';
+          } else if (!item.accelerator) {
+            btn.classList.add('empty');
+            btn.textContent = '未设置（点击录制）';
+          } else {
+            btn.textContent = item.accelerator;
+          }
+          btn.addEventListener('click', () => startRecording(item.action));
+
+          const clear = document.createElement('button');
+          clear.type = 'button';
+          clear.className = 'mini-btn';
+          clear.textContent = '清除';
+          clear.disabled = !item.accelerator || recording !== null;
+          clear.addEventListener('click', () => clearShortcut(item.action));
+
+          row.appendChild(name);
+          row.appendChild(btn);
+          row.appendChild(clear);
+          if (item.failed) {
+            const tag = document.createElement('span');
+            tag.className = 'fail-tag';
+            tag.textContent = '注册失败（被占用）';
+            row.appendChild(tag);
+          }
+          scListEl.appendChild(row);
+        }
+        renderAppearance();
+      }
+
+      function applyState(s) {
+        if (!s) return;
+        const nextAppearance = (!pendingAppearance && !appearanceInFlight && s.appearance)
+          ? normalizeAppearance(s.appearance)
+          : state.appearance;
+        state = {
+          alwaysOnTop: !!s.alwaysOnTop,
+          locked: !!s.locked,
+          shortcuts: Array.isArray(s.shortcuts) ? s.shortcuts : [],
+          appearance: nextAppearance
+        };
+        render();
+      }
+
+      async function refresh() {
+        if (!invoke) return;
+        try { applyState(await invoke('get_settings_state_cmd')); } catch (err) { status('操作失败，请重试', true); render(); }
+      }
+
+      // ---------------- 快捷键录制 ----------------
+      async function startRecording(action) {
+        if (recording === action) return;
+        recording = action;
+        setMsg('');
+        render();
+        if (invoke) {
+          try { await invoke('begin_shortcut_recording_cmd'); } catch (err) { status('操作失败，请重试', true); render(); }
+        }
+        const btn = scListEl.querySelector(`.key-btn[data-action="${action}"]`);
+        if (btn) btn.focus();
+      }
+
+      async function stopRecording() {
+        if (recording === null) return;
+        recording = null;
+        if (invoke) {
+          try { await invoke('end_shortcut_recording_cmd'); } catch (err) { status('操作失败，请重试', true); render(); }
+        }
+        render();
+      }
+
+      async function cancelRecording() {
+        if (recording === null) return;
+        await stopRecording();
+      }
+
+      window.addEventListener('keydown', async (e) => {
+        if (recording === null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          await cancelRecording();
+          setMsg('已取消录制。');
+          return;
+        }
+        if (e.repeat) return;
+        const res = accelFromEvent(e);
+        if (res.pending) return; // 只按了修饰键，继续等主键
+        if (res.error) { setMsg(res.error); return; }
+        const action = recording;
+        try {
+          await invoke('set_shortcut_cmd', { action, accelerator: res.accel });
+          setMsg(`已设置「${res.accel}」。`, true);
+        } catch (err) {
+          setMsg(String(err));
+        }
+        await stopRecording();
+        await refresh();
+      }, true);
+
+      async function clearShortcut(action) {
+        try {
+          await invoke('set_shortcut_cmd', { action, accelerator: '' });
+          setMsg('已清除该快捷键。', true);
+        } catch (err) {
+          setMsg(String(err));
+        }
+        await refresh();
+      }
+
+      resetBtn.addEventListener('click', async () => {
+        if (recording !== null) await cancelRecording();
+        try {
+          const s = await invoke('reset_shortcuts_cmd');
+          applyState(s);
+          const failed = (s.shortcuts || []).filter((i) => i.failed).map((i) => i.label);
+          setMsg(failed.length ? `已恢复默认，但这些快捷键注册失败（可能被占用）：${failed.join('、')}` : '已恢复默认快捷键。', !failed.length);
+        } catch (err) {
+          setMsg(String(err));
+        }
+      });
+
+      // ---------------- 置顶 / 锁定开关 ----------------
+      swTopmost.addEventListener('click', async () => {
+        const next = !state.alwaysOnTop;
+        swTopmost.setAttribute('aria-checked', String(next));
+        try { applyState(await invoke('set_always_on_top_cmd', { value: next })); } catch (err) { status('操作失败，请重试', true); render(); }
+      });
+      swLock.addEventListener('click', async () => {
+        const next = !state.locked;
+        swLock.setAttribute('aria-checked', String(next));
+        try { applyState(await invoke('set_locked_cmd', { value: next })); } catch (err) { status('操作失败，请重试', true); render(); }
+      });
+
+      quitBtn.addEventListener('click', () => { if (invoke) invoke('quit_app'); });
+
+      // 窗口失焦：取消正在进行的录制（避免快捷键一直处于暂停状态）
+      window.addEventListener('blur', () => {
+        if (recording !== null) { cancelRecording(); }
+      });
+      // 页面卸载兜底：恢复全局快捷键注册
+      window.addEventListener('pagehide', () => {
+        if (recording !== null && invoke) { invoke('end_shortcut_recording_cmd').catch(() => {}); }
+      });
+
+      // ---------------- 初始化 & 订阅外部状态变化（托盘 / 时钟右键菜单 / 全局快捷键） ----------------
+      if (listen) {
+        listen('settings-state', (event) => applyState(event.payload)).catch(() => {});
+      }
+      refresh();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>彩纸读秒和末四秒阵风检查</title>
+<script src="../ui/clock.js"></script>
+<body>
+<pre id="result"></pre>
+<script>
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const clock = TickFlow.create(canvas);
+const report = { cases: 0, failures: [], minFill:1, maxResidual:0 };
+const times = [[18,46],[12,39],[7,52],[11,11],[23,59]];
+function pixels(t, seconds) {
+  clock.draw(new Date(+t + Math.round(seconds*1000)));
+  return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+}
+function count(p, left=0, right=1) {
+  let total = 0;
+  for (let y=0; y<canvas.height; y++) {
+    const end = 4*(y*canvas.width+Math.floor(right*canvas.width));
+    for (let i=4*(y*canvas.width+Math.floor(left*canvas.width)); i<end; i+=4) {
+      if (p[i]+p[i+1]+p[i+2]>40 && p[i+3]>180) total++;
+    }
+  }
+  return total;
+}
+for (const digitStyle of ['square','round']) {
+  for (const [fatness,paperSize] of [[0,100],[25,50],[100,0]]) {
+    for (const [h,m] of times) {
+      const now = new Date(2026,11,19,h,m,0);
+      const ap = { digitStyle, fatness, paperSize, secondsEffect:'confetti', paperOverflow:false };
+      clock.applyAppearance(ap);
+      const empty = count(pixels(now,0));
+      const first = count(pixels(now,10));
+      const half = pixels(now,30);
+      const mid = count(half);
+      const late = count(pixels(now,50));
+      const filled = pixels(now,56);
+      const full = count(filled);
+      const front = pixels(now,56.8);
+      const swirling = pixels(now,58);
+      const tail = count(pixels(now,59));
+      const end = count(pixels(now,59.999));
+      const replayWind = pixels(now,58);
+      const reset = count(pixels(now,60));
+      const restart = count(pixels(now,61.8));
+      const replay = pixels(now,30);
+      // 用完整时间数字的轮廓做基准，检查外部彩纸而非仅判断总像素。
+      const outside = p => {
+        let n = 0;
+        for (let i=3; i<p.length; i+=4) if (p[i]>150 && filled[i]===0) n++;
+        return n;
+      };
+      clock.applyAppearance({...ap,paperOverflow:true});
+      const sameFall = pixels(now,30).every((v,i)=>v===half[i]);
+      const samePile = pixels(now,56).every((v,i)=>v===filled[i]);
+      const flying = outside(pixels(now,58));
+      const clear = pixels(now,59.999);
+      const residual = count(clear) + outside(clear);
+      const newMinute = count(pixels(now,60));
+      pixels(now,58);
+      clock.applyAppearance(ap);
+      const switchedOff = pixels(now,58).every((v,i)=>v===swirling[i]);
+      if (!sameFall || !samePile || !flying || outside(swirling) || residual || newMinute || !switchedOff) {
+        report.failures.push({digitStyle,fatness,h,m,sameFall,samePile,flying,residual,newMinute,switchedOff});
+      }
+      clock.applyAppearance({...ap,secondsEffect:'water',waveStrength:0});
+      clock.draw(now,60);
+      const reference = count(ctx.getImageData(0,0,canvas.width,canvas.height).data);
+      const left = count(front,0,0.5) / count(filled,0,0.5);
+      const right = count(front,0.5,1) / count(filled,0.5,1);
+      const visible = count(swirling);
+      report.cases++;
+      report.minFill = Math.min(report.minFill,full/reference);
+      report.maxResidual = Math.max(report.maxResidual,end,residual);
+      if (empty || reset || end || !(first<mid && mid<late && late<full)
+          || full<reference*0.94 || left>=right || !restart || !tail
+          || !count(swirling,0,0.5) || !count(swirling,0.5,1)
+          || !swirling.every((v,i)=>v===replayWind[i])
+          || !half.every((v,i)=>v===replay[i])) {
+        report.failures.push({digitStyle,fatness,h,m,empty,first,mid,late,full,reference,left,right,visible,tail,end,reset,restart});
+      }
+    }
+  }
+}
+document.getElementById('result').textContent = JSON.stringify(report);
+</script>

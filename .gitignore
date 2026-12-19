@@ -1,0 +1,5 @@
+/target/
+/gen/schemas/
+/verify-output/
+__pycache__/
+*.py[cod]

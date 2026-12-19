@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TickFlow</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent !important;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    }
+
+    /* 时钟字形画在覆盖整窗的 canvas 上：只有描边与水面像素被绘制，其余像素保持完全透明
+       （无底板、无卡片、无蒙层）。时/分字形 = 描黑边的玻璃瓶轮廓 + 透明内腔；
+       内腔中的水面随当前秒数从底匀速升到顶，整分钟刚好从空到满。 */
+    #clock {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      cursor: move;
+    }
+
+    #face {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 400 / 170;
+      cursor: move;
+    }
+
+    /* 时钟右键菜单：常规的不透明菜单 UI（不属于时钟底板），只在未锁定时弹出。 */
+    #menu {
+      position: fixed;
+      left: 0;
+      top: 0;
+      z-index: 10;
+      min-width: 196px;
+      padding: 6px;
+      border-radius: 10px;
+      background: rgba(28, 28, 32, 0.97);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 18px;
+      color: #f2f2f2;
+      display: none;
+    }
+    #menu.open { display: block; }
+    #menu .mi {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 7px 10px;
+      background: transparent;
+      border: 0;
+      border-radius: 6px;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: default;
+      outline: none;
+    }
+    #menu .mi:hover,
+    #menu .mi:focus { background: rgba(255, 255, 255, 0.13); }
+    #menu .tick { width: 14px; flex: none; text-align: center; opacity: 0; }
+    #menu .mi[aria-checked="true"] .tick { opacity: 1; }
+    #menu .sep { height: 1px; margin: 5px 6px; background: rgba(255, 255, 255, 0.12); }
+    @media (max-width: 230px) {
+      #menu { box-sizing: border-box; min-width: 0; width: calc(100% - 8px); font-size: 12px; }
+      #menu .mi { padding-inline: 4px; gap: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="clock" aria-label="clock">
+    <canvas id="face"></canvas>
+  </div>
+
+  <div id="menu" role="menu" aria-hidden="true">
+    <button type="button" class="mi" role="menuitem" data-act="settings"><span class="tick"></span><span>设置…</span></button>
+    <div class="sep"></div>
+    <button type="button" class="mi" role="menuitemcheckbox" data-act="topmost" aria-checked="true"><span class="tick">✓</span><span>窗口置顶</span></button>
+    <button type="button" class="mi" role="menuitemcheckbox" data-act="lock" aria-checked="false"><span class="tick">✓</span><span>锁定（不可移动 · 鼠标穿透）</span></button>
+    <div class="sep"></div>
+    <button type="button" class="mi" role="menuitem" data-act="quit"><span class="tick"></span><span>退出应用</span></button>
+  </div>
+
+  <script src="clock.js"></script>
+  <script>
+    (function () {
+      const tauri = window.__TAURI__;
+      const invoke = tauri && tauri.core && tauri.core.invoke;
+
+      const clock = TickFlow.create(document.getElementById('face'), { fitWindow: true });
+      const applyAppearance = clock.applyAppearance;
+      function frame() {
+        clock.draw(new Date());
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+
+      // ---------------- 置顶 / 锁定状态（与 Rust 侧、托盘勾选项保持同步） ----------------
+      let appState = { alwaysOnTop: true, locked: false };
+
+      function applyState(s) {
+        appState = { alwaysOnTop: !!s.alwaysOnTop, locked: !!s.locked };
+        if (s.appearance) applyAppearance(s.appearance);
+        if (appState.locked) closeMenu();
+        syncMenu();
+      }
+
+      async function refreshState() {
+        if (!invoke) return;
+        try {
+          const s = await invoke('get_state');
+          if (s) applyState(s);
+        } catch (err) { console.error('get_state failed', err); }
+      }
+
+      // 托盘、设置页和全局快捷键均可改变锁定状态。
+      const listen = tauri && tauri.event && tauri.event.listen;
+      if (listen) {
+        const face = document.getElementById('face');
+        const transform = ([x,y,s]) => 'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
+        listen('scale-preview', ({ payload }) => {
+          if (!payload) {
+            face.style.transition = '';
+            face.style.transform = '';
+            return;
+          }
+          const [initial, target] = payload;
+          if (!face.style.transform) {
+            face.style.transform = transform(initial);
+            // 仅首次读取布局，建立过渡起点。之后每帧只改合成变换。
+            face.getBoundingClientRect();
+            face.style.transition = 'transform 65ms ease-out';
+          }
+          face.style.transform = transform(target);
+        }).catch(console.error);
+        listen('settings-state', ({ payload }) => {
+          if (payload) applyState(payload);
+        }).catch(console.error).finally(refreshState);
+      } else {
+        refreshState();
+      }
+
+      // ---------------- 右键菜单 ----------------
+      const menuEl = document.getElementById('menu');
+      const menuItems = Array.from(menuEl.querySelectorAll('.mi'));
+      const isMenuOpen = () => menuEl.classList.contains('open');
+
+      function syncMenu() {
+        menuEl.querySelector('[data-act="topmost"]').setAttribute('aria-checked', String(!!appState.alwaysOnTop));
+        menuEl.querySelector('[data-act="lock"]').setAttribute('aria-checked', String(!!appState.locked));
+      }
+
+      function openMenu(x, y) {
+        syncMenu();
+        menuEl.classList.add('open');
+        menuEl.setAttribute('aria-hidden', 'false');
+        const mw = menuEl.offsetWidth;
+        const mh = menuEl.offsetHeight;
+        const px = Math.max(4, Math.min(x, window.innerWidth - mw - 4));
+        const py = Math.max(4, Math.min(y, window.innerHeight - mh - 4));
+        menuEl.style.left = px + 'px';
+        menuEl.style.top = py + 'px';
+        // 打开即聚焦第一项，便于键盘操作（↑↓ 切换，Enter 执行，Esc 关闭）
+        if (menuItems[0]) menuItems[0].focus();
+      }
+
+      function closeMenu() {
+        menuEl.classList.remove('open');
+        menuEl.setAttribute('aria-hidden', 'true');
+      }
+
+      menuEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const idx = menuItems.indexOf(document.activeElement);
+        const next = e.key === 'ArrowDown'
+          ? (idx + 1 + menuItems.length) % menuItems.length
+          : (idx - 1 + menuItems.length) % menuItems.length;
+        menuItems[next].focus();
+      });
+
+      menuEl.addEventListener('click', async (e) => {
+        const btn = e.target.closest('.mi');
+        if (!btn) return;
+        const act = btn.dataset.act;
+
+        if (act === 'quit') {
+          closeMenu();
+          if (invoke) invoke('quit_app');
+          return;
+        }
+
+        if (act === 'settings') {
+          closeMenu();
+          if (invoke) invoke('open_settings_cmd');
+          return;
+        }
+
+        if (act === 'topmost') {
+          closeMenu();
+          if (invoke) {
+            try { appState.alwaysOnTop = await invoke('toggle_topmost_cmd'); } catch (err) { /* ignore */ }
+          }
+          syncMenu();
+          return;
+        }
+
+        if (act === 'lock') {
+          closeMenu();
+          // 等菜单收起这一帧画完再开启鼠标穿透，避免菜单残影留在透明窗口上
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          if (invoke) {
+            try { appState.locked = await invoke('toggle_lock_cmd'); } catch (err) { /* ignore */ }
+          }
+          syncMenu();
+        }
+      });
+
+      document.addEventListener('pointerdown', (e) => {
+        if (isMenuOpen() && !menuEl.contains(e.target)) closeMenu();
+      }, true);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isMenuOpen()) closeMenu();
+      });
+      window.addEventListener('blur', closeMenu);
+      window.addEventListener('resize', closeMenu);
+
+      // ---------------- 拖动 & 右键 ----------------
+      const clockEl = document.getElementById('clock');
+
+      clockEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (isMenuOpen()) { closeMenu(); return; }
+        // Rust 按实时锁定状态校验拖动，避免过期的前端状态阻断解锁后的首次点击。
+        e.preventDefault();
+        if (invoke) {
+          invoke('debug_log_from_frontend', { msg: 'mousedown target=' + (e.target.id || e.target.className) }).catch(() => {});
+          invoke('start_dragging')
+            .then(() => invoke('debug_log_from_frontend', { msg: 'start_dragging resolved' }))
+            .catch((err) => invoke('debug_log_from_frontend', { msg: 'start_dragging failed: ' + err }));
+        }
+      });
+
+      document.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        if (!clockEl.contains(e.target)) return;
+        refreshState().then(() => {
+          if (!appState.locked) openMenu(e.clientX, e.clientY);
+        });
+      });
+
+      // 页面首帧绘制完成后再显示窗口，避免在错误位置闪一下白底。
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (invoke) {
+          invoke('show_window').catch((err) => console.error('show_window failed', err));
+        }
+      }));
+    })();
+  </script>
+</body>
+</html>
