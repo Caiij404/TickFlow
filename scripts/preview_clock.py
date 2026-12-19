@@ -89,7 +89,7 @@ def build_case(name, tm, appearance):
         "appearance": json.dumps(appearance),
     }
     html = html.replace("<body>", "<body>" + mock, 1)
-    html = html.replace('src="clock.js"', 'src="../../ui/clock.js"')
+    html = html.replace('src="clock.js"', 'src="../../ui/clock.js"').replace('src="sand.js"', 'src="../../ui/sand.js"')
     html = html.replace("</head>", BG_STYLE + "</head>", 1)
     case_html = os.path.join(OUT_DIR, "_case.html")
     with open(case_html, "w", encoding="utf-8") as f:

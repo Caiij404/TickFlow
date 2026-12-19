@@ -97,6 +97,7 @@
     <button type="button" class="mi" role="menuitem" data-act="quit"><span class="tick"></span><span>退出应用</span></button>
   </div>
 
+  <script src="sand.js"></script>
   <script src="clock.js"></script>
   <script>
     (function () {
@@ -119,8 +120,11 @@
         face.style.transform = target;
       }
       const applyAppearance = clock.applyAppearance;
+      const countdown = TickSand.timer();
       function frame() {
-        clock.draw(new Date());
+        const timer = countdown.read();
+        if (timer) clock.drawCountdown(timer);
+        else clock.draw(new Date());
         requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);
@@ -130,6 +134,7 @@
 
       function applyState(s) {
         appState = { alwaysOnTop: !!s.alwaysOnTop, locked: !!s.locked };
+        countdown.sync(s.countdown);
         if (s.clockBox) placeFace(s.clockBox);
         if (s.appearance) applyAppearance(s.appearance);
         if (appState.locked) closeMenu();

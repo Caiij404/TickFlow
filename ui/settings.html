@@ -109,6 +109,27 @@
     button:disabled { opacity:.6; }
     #scMsg { min-height:26px; padding-top:5px; font-size:12px; }
     #quitBtn { color:var(--danger); padding:7px 12px; border:1px solid #623b42; border-radius:8px; }
+    nav { gap:clamp(14px,4vw,28px); }
+    #demo.sand #stage { background:linear-gradient(175deg,#54486c,#ce8770 65%,#ffc985); }
+    #demo.sand #stage.night { background:linear-gradient(170deg,#131931,#473f69 72%,#c28365); }
+    #dunes { display:none; position:absolute; inset:0; width:100%; height:100%; stroke:none; }
+    #demo.sand #dunes { display:block; }
+    #demo.sand #landscape,#demo.sand #transport { display:none; }
+    #timerTransport { height:42px; display:flex; gap:16px; align-items:center; }
+    #timerStatus { margin-right:auto; font-size:13px; color:#e8d3ad; font-variant-numeric:tabular-nums; }
+    #viewTimer .row { height:36px; gap:14px; }
+    #durationValue { width:67px; font:600 14px "Segoe UI","Microsoft YaHei UI",sans-serif; }
+    #presets { display:flex; gap:8px; margin:6px 0 14px; }
+    #presets button { flex:1; border:1px solid var(--line); border-radius:8px; background:var(--panel); padding:6px 0; font-size:13px; }
+    #presets button[aria-pressed=true] { border-color:var(--accent); background:#183033; color:var(--accent); }
+    #presets button:hover { border-color:var(--accent); }
+    .timer-actions { display:flex; gap:12px; margin:0 0 16px; }
+    .timer-actions button { border-radius:9px; padding:10px 18px; font-weight:600; background:#242b36; }
+    #timerToggle { flex:1; color:#10272a; background:var(--accent); }
+    #timerToggle:hover { background:#9eeedf; }
+    #timerKeys .sc-row { min-height:43px; }
+    #timerMsg { font-size:12px; color:var(--danger); margin-top:6px; }
+    #timerMsg.ok { color:var(--accent); }
     @media(max-height:610px) { #stage {height:135px} header {height:52px} .row {height:46px} #preview {width:310px} }
   </style>
 </head>
@@ -121,6 +142,7 @@
   <nav aria-label="设置分类">
     <button id="navAppearance" data-view="viewAppearance" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h2v4m5-4h3v4h-3z"/></svg>钟面外观</button>
     <button id="navEffects" data-view="viewEffects" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 7q5-4 10 0t10 0M2 12q5-4 10 0t10 0M2 17q5-4 10 0t10 0"/></svg>读秒动效</button>
+    <button id="navTimer" data-view="viewTimer" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14M5 21h14M7 3v4c0 3 5 4 5 5s-5 2-5 5v4M17 3v4c0 3-5 4-5 5s5 2 5 5v4M8 18h8"/></svg>倒计时</button>
     <button id="navMain" data-view="viewMain" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>通用设置</button>
   </nav>
   <div id="demo">
@@ -132,9 +154,21 @@
         <path fill="#293d64" d="M0 102L26 107 82 131 129 136 190 151 300 150 434 136 510 107 552 102V164H0Z"/>
         <path fill="#162741" d="M0 121L62 144 125 157 245 164H0ZM552 120L484 145 359 164H552Z"/>
       </svg>
+      <svg id="dunes" viewBox="0 0 552 164" preserveAspectRatio="none" aria-hidden="true">
+        <circle cx="465" cy="56" r="26" fill="#ffebbe" opacity=".89"/>
+        <path d="M0 99Q50 74 97 98T209 119Q282 78 335 104T552 101V164H0Z" fill="#a45d58"/>
+        <path d="M0 110Q100 145 213 111T394 114T552 112V164H0Z" fill="#663952"/>
+        <path d="M0 135Q64 101 150 136T352 143Q440 96 552 133V164H0Z" fill="#382946"/>
+        <path d="M0 146Q104 127 200 149T438 144Q495 133 552 155V164H0Z" fill="#221e33"/>
+      </svg>
       <canvas id="preview" aria-label="钟面预览"></canvas>
       <span class="caption">效果预览</span>
       <button id="backdrop" title="切换预览背景" aria-label="深色预览背景" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/></svg></button>
+    </div>
+    <div id="timerTransport" hidden>
+      <span id="timerStatus"></span>
+      <button id="minutePreview" class="link-btn">预览换分</button>
+      <button id="endPreview" class="link-btn">预览归零</button>
     </div>
     <div id="transport">
       <span id="second"></span>
@@ -159,6 +193,25 @@
     <p id="modeDescription"></p>
     <div id="effectControls"></div>
   </main>
+  <main id="viewTimer" hidden>
+    <div class="row">
+      <label for="durationRange" id="durationLabel">倒计时时长</label>
+      <input id="durationRange" type="range" min="1" max="60" step="1" value="25">
+      <output id="durationValue" for="durationRange"></output>
+    </div>
+    <div id="presets" role="group" aria-label="常用时长">
+      <button>1 分钟</button><button>5 分钟</button><button>15 分钟</button>
+      <button>25 分钟</button><button>45 分钟</button><button>60 分钟</button>
+    </div>
+    <div class="timer-actions">
+      <button id="timerToggle">开始倒计时</button>
+      <button id="timerCancel" hidden>取消倒计时</button>
+    </div>
+    <h2>倒计时快捷键</h2>
+    <div id="timerKeys"></div>
+    <p id="timerMsg" role="status"></p>
+    <p class="hint">点击按键框可更改快捷键。到时显示 00:00，呼吸光持续 6 秒后回到时钟。</p>
+  </main>
   <main id="viewMain" hidden>
     <section>
       <h2>桌面时钟</h2>
@@ -174,13 +227,14 @@
         <button class="switch" id="swLock" role="switch" aria-label="锁定时钟"></button></div>
     </section>
     <section>
-      <div class="sec-head"><h2>全局快捷键</h2><button class="link-btn" id="resetBtn">恢复默认</button></div>
+      <div class="sec-head"><h2>全局快捷键</h2><button class="link-btn" id="resetBtn" title="包含倒计时快捷键">恢复全部默认</button></div>
       <p class="hint">点击按键框后，按住 Ctrl、Alt 或 Shift 再按一个主键。按 Esc 取消录制。</p>
       <div id="scList"></div>
       <div id="scMsg" role="status"></div>
     </section>
     <footer>关闭设置后，桌面时钟继续运行。<button id="quitBtn">退出应用</button></footer>
   </main>
+  <script src="sand.js"></script>
   <script src="clock.js"></script>
   <script>
     (function () {
@@ -224,6 +278,84 @@
       let previewSecond = null;
       let activeEffect = null;
       let windStart = null;
+      const countdown = TickSand.timer();
+      let minutes = 25, draftMinutes = null, demoTimer = null, presetStart = 0;
+      let savingMinutes = Promise.resolve();
+      const inTimer = () => !$('viewTimer').hidden;
+      function renderDuration(value) {
+        $('durationRange').value = value;
+        $('durationRange').style.setProperty('--fill', (value-1)/59*100+'%');
+        $('durationValue').value = value + ' 分钟';
+        $('durationRange').setAttribute('aria-valuetext', value+' 分钟');
+        for (const b of $('presets').children) b.setAttribute('aria-pressed',parseInt(b.textContent)===value);
+      }
+      function setMinutes(value) {
+        draftMinutes = value;
+        renderDuration(value);
+        presetStart = performance.now();
+        savingMinutes = savingMinutes.then(async () => {
+          try {
+            await invoke('set_countdown_minutes_cmd', {minutes:value});
+            minutes=value;
+            status('已保存');
+          } catch (err) {
+            status('时长保存失败，请重试',true);
+          } finally {
+            if (draftMinutes===value) {
+              draftMinutes=null;
+              renderDuration(minutes);
+            }
+          }
+        });
+      }
+      $('durationRange').oninput = e => {
+        draftMinutes=e.target.valueAsNumber;
+        renderDuration(draftMinutes);
+      };
+      $('durationRange').onchange = e => setMinutes(e.target.valueAsNumber);
+      for (const b of $('presets').children) b.onclick=()=>setMinutes(parseInt(b.textContent));
+      async function controlTimer(cancel) {
+        demoTimer=null;
+        await savingMinutes;
+        try { await invoke('countdown_cmd',{cancel}); }
+        catch (err) { status('倒计时操作失败',true); }
+      }
+      $('timerToggle').onclick=()=>controlTimer(false);
+      $('timerCancel').onclick=()=>controlTimer(true);
+      function toggleDemo(kind) {
+        demoTimer=demoTimer?.kind===kind ? null : {kind,at:performance.now()};
+      }
+      $('minutePreview').onclick=()=>toggleDemo('minute');
+      $('endPreview').onclick=()=>toggleDemo('end');
+      function previewCountdown(ms) {
+        const live=countdown.read(ms);
+        const ended=live && live.remainingMs<=0;
+        const action= !live ? '开始倒计时' : ended ? '重新开始' : live.paused ? '继续倒计时' : '暂停倒计时';
+        const text=(id,label)=>{if ($(id).textContent!==label) $(id).textContent=label;};
+        text('timerToggle',action);
+        text('durationLabel',live && !ended ? '下次时长' : '倒计时时长');
+        if ($('timerCancel').hidden===!!live) $('timerCancel').hidden=!live;
+        text('timerCancel',ended ? '返回时钟' : '取消倒计时');
+        if (demoTimer && ms-demoTimer.at>5500) demoTimer=null;
+        text('minutePreview',demoTimer?.kind==='minute'?'停止预览':'预览换分');
+        text('endPreview',demoTimer?.kind==='end'?'停止预览':'预览归零');
+        let frame=live, message;
+        if (demoTimer) {
+          const last=demoTimer.kind==='end';
+          frame={durationMs:120000,remainingMs:(last?2000:62000)-(ms-demoTimer.at),paused:false};
+          message=last?'归零预览 · 仅限此页':'换分预览 · 仅限此页';
+        } else if (live) {
+          const sec=Math.max(0,Math.ceil(live.remainingMs/1000));
+          const fmt=n=>String(n).padStart(2,'0');
+          message=ended?'时间到':(live.paused?'已暂停':'剩余')+'  '+fmt(Math.floor(sec/60))+':'+fmt(sec%60);
+        } else {
+          const durationMs=(draftMinutes??minutes)*60000;
+          frame={durationMs,remainingMs:durationMs-18000-(ms-presetStart)%30000,paused:false};
+          message='按小时和分钟显示，沙量代表剩余秒数';
+        }
+        text('timerStatus',message);
+        previewClock.drawCountdown(frame);
+      }
       function stopWindPreview() {
         windStart = null;
         $('windPreview').textContent = '预览阵风';
@@ -248,6 +380,11 @@
             b.setAttribute('aria-pressed', selected);
           }
           $('demo').hidden = tab.dataset.view === 'viewMain';
+          demoTimer=null;
+          presetStart=performance.now();
+          $('demo').classList.toggle('sand',inTimer());
+          $('timerTransport').hidden=!inTimer();
+          document.querySelector('.caption').textContent=inTimer()?'风化成沙':'效果预览';
           window.scrollTo(0, 0);
         };
       }
@@ -271,6 +408,7 @@
         requestAnimationFrame(preview);
         if ($('demo').hidden || ms - lastFrame < 30) return;
         lastFrame = ms;
+        if (inTimer()) return previewCountdown(ms);
         // 独立的预览时间跨过整分，既不改变系统时间，也不影响桌面上的实例。
         if (windStart && ms-windStart.at >= 8000) stopWindPreview();
         const now = windStart ? new Date(windStart.minute*60000+55000+ms-windStart.at) : new Date();
@@ -528,8 +666,9 @@
       }
 
       function setMsg(text, ok) {
-        scMsgEl.textContent = text || '';
-        scMsgEl.classList.toggle('ok', !!ok && !!text);
+        const el=inTimer() ? $('timerMsg') : scMsgEl;
+        el.textContent=text||'';
+        el.classList.toggle('ok',!!ok && !!text);
       }
 
       function render() {
@@ -537,6 +676,8 @@
         swLock.setAttribute('aria-checked', String(!!state.locked));
 
         scListEl.textContent = '';
+        $('timerKeys').replaceChildren();
+        renderDuration(draftMinutes??minutes);
         for (const item of state.shortcuts) {
           const row = document.createElement('div');
           row.className = 'sc-row';
@@ -579,13 +720,16 @@
             tag.textContent = '注册失败（被占用）';
             row.appendChild(tag);
           }
-          scListEl.appendChild(row);
+          const timerKey=item.action==='toggleCountdown'||item.action==='cancelCountdown';
+          (timerKey ? $('timerKeys') : scListEl).appendChild(row);
         }
         renderAppearance();
       }
 
       function applyState(s) {
         if (!s) return;
+        countdown.sync(s.countdown);
+        minutes=s.countdownMinutes??25;
         const nextAppearance = (!pendingAppearance && !appearanceInFlight && s.appearance)
           ? normalizeAppearance(s.appearance)
           : state.appearance;
@@ -612,7 +756,7 @@
         if (invoke) {
           try { await invoke('begin_shortcut_recording_cmd'); } catch (err) { status('操作失败，请重试', true); render(); }
         }
-        const btn = scListEl.querySelector(`.key-btn[data-action="${action}"]`);
+        const btn = document.querySelector(`.key-btn[data-action="${action}"]`);
         if (btn) btn.focus();
       }
 

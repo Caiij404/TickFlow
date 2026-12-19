@@ -160,7 +160,7 @@ const TickFlow = (() => {
         const glyph = !angular ? digits[text[i]] : text[i] === '1' ? one : square[text[i]];
         path.addPath(glyph, new DOMMatrix().translate(x - 19, cy - 34));
       }
-      for (const y of [cy - 16, cy + 16]) {
+      if (text[2] === ':') for (const y of [cy - 16, cy + 16]) {
         path.moveTo(cx, y);
         path.lineTo(cx, y + 0.01);
       }
@@ -652,6 +652,57 @@ const TickFlow = (() => {
       }
     }
 
+    let sand, oldEdge;
+    function drawCountdown(snapshot) {
+      resize();
+      if (!sand) sand = TickSand.create();
+      const s = TickSand.phase(snapshot);
+      const key = s.text.replace(':','~');
+      const elapsed = s.ended ? -snapshot.remainingMs/1000 : s.t;
+      if (key !== lastText) {
+        oldEdge = null;
+        if (lastText[2] === '~' && !s.first && elapsed < .24) {
+          oldEdge = document.createElement('canvas');
+          oldEdge.width = edgeEl.width; oldEdge.height = edgeEl.height;
+          oldEdge.getContext('2d').drawImage(edgeEl,0,0);
+        }
+        rebuildLayers(key);
+        lastText = key;
+      }
+      wctx.setTransform(dpr,0,0,dpr,0,0);
+      wctx.clearRect(0,0,cssW,cssH);
+      sand.fill(wctx,s,geo);
+      maskContent();
+      fctx.setTransform(1,0,0,1,0,0);
+      fctx.clearRect(0,0,faceEl.width,faceEl.height);
+      fctx.drawImage(waterEl,0,0);
+      fctx.save();
+      if (oldEdge && elapsed < .24) {
+        const u=elapsed/.24;
+        // 在透明层上按权重相加，两个字形共用的笔画保持不透明，避免整排数字闪暗。
+        wctx.save();
+        wctx.clearRect(0,0,waterEl.width,waterEl.height);
+        wctx.globalAlpha=1-u;
+        wctx.drawImage(oldEdge,0,0);
+        wctx.globalCompositeOperation='lighter';
+        wctx.globalAlpha=u;
+        wctx.drawImage(edgeEl,0,0);
+        wctx.restore();
+      } else {
+        oldEdge=null;
+      }
+      if (s.ended) {
+        fctx.shadowColor='#ffad39';
+        fctx.shadowBlur=(3+14*s.pulse)*dpr;
+        fctx.globalAlpha*=1-.38*s.pulse;
+      }
+      fctx.drawImage(oldEdge ? waterEl : edgeEl,0,0);
+      fctx.restore();
+      fctx.setTransform(dpr,0,0,dpr,0,0);
+      sand.dust(fctx,s,geo,maskEl,dpr);
+      sand.hourglass(fctx,s,outlineCss);
+    }
+
     // 每个动效只负责画内容，共用时间进度、字形蒙版和外轮廓。
     const painters = { water: drawWater, confetti: drawConfetti };
     function draw(now, seconds = now.getSeconds() + now.getMilliseconds() / 1000) {
@@ -667,10 +718,7 @@ const TickFlow = (() => {
       airborne.length = 0;
       painters[appearance.secondsEffect](seconds / 60, now.getTime());
       wctx.restore();
-      wctx.setTransform(1, 0, 0, 1, 0, 0);
-      wctx.globalCompositeOperation = 'destination-in';
-      wctx.drawImage(maskEl, 0, 0);
-      wctx.globalCompositeOperation = 'source-over';
+      maskContent();
 
       // 先合成笔画和描边，再画已被阵风卷出字形的纸片。
       fctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -688,7 +736,14 @@ const TickFlow = (() => {
       }
     }
 
-    return { draw, applyAppearance };
+    function maskContent() {
+      wctx.setTransform(1, 0, 0, 1, 0, 0);
+      wctx.globalCompositeOperation = 'destination-in';
+      wctx.drawImage(maskEl, 0, 0);
+      wctx.globalCompositeOperation = 'source-over';
+    }
+
+    return { draw, drawCountdown, applyAppearance };
   }
 
   return { create, effects, normalizeAppearance, defaults: DEFAULT_APPEARANCE, outlines: OUTLINE_COLORS };

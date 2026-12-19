@@ -1,8 +1,11 @@
 //! TickFlow · Windows 透明桌面时钟
 
+mod countdown;
+use countdown::Countdown;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -37,6 +40,7 @@ const MENU_QUIT: &str = "quit";
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
+    countdown: Mutex<Countdown>,
     scale_preview: Mutex<Option<ScaleAnchor>>,
     clock_box: Mutex<ClockBox>,
     /// 托盘里的"窗口置顶"勾选项，用于与其它入口同步勾选态。
@@ -64,6 +68,8 @@ pub struct Shortcuts {
     pub toggle_topmost: String,
     pub toggle_lock: String,
     pub quit: String,
+    pub toggle_countdown: String,
+    pub cancel_countdown: String,
 }
 
 impl Default for Shortcuts {
@@ -73,6 +79,8 @@ impl Default for Shortcuts {
             toggle_topmost: "Ctrl+Alt+T".into(),
             toggle_lock: "Ctrl+Alt+L".into(),
             quit: "Ctrl+Alt+Q".into(),
+            toggle_countdown: "Ctrl+Alt+D".into(),
+            cancel_countdown: "Ctrl+Alt+R".into(),
         }
     }
 }
@@ -84,14 +92,18 @@ pub enum ShortcutAction {
     ToggleTopmost,
     ToggleLock,
     Quit,
+    ToggleCountdown,
+    CancelCountdown,
 }
 
 impl ShortcutAction {
-    const ALL: [ShortcutAction; 4] = [
+    const ALL: [ShortcutAction; 6] = [
         ShortcutAction::OpenSettings,
         ShortcutAction::ToggleTopmost,
         ShortcutAction::ToggleLock,
         ShortcutAction::Quit,
+        ShortcutAction::ToggleCountdown,
+        ShortcutAction::CancelCountdown,
     ];
 
     /// 与设置页 JS 约定的动作键名。
@@ -101,6 +113,8 @@ impl ShortcutAction {
             Self::ToggleTopmost => "toggleTopmost",
             Self::ToggleLock => "toggleLock",
             Self::Quit => "quit",
+            Self::ToggleCountdown => "toggleCountdown",
+            Self::CancelCountdown => "cancelCountdown",
         }
     }
 
@@ -110,6 +124,8 @@ impl ShortcutAction {
             Self::ToggleTopmost => "切换窗口置顶",
             Self::ToggleLock => "切换锁定（鼠标穿透）",
             Self::Quit => "退出应用",
+            Self::ToggleCountdown => "开始 / 暂停 / 继续",
+            Self::CancelCountdown => "取消倒计时",
         }
     }
 
@@ -125,6 +141,8 @@ impl Shortcuts {
             ShortcutAction::ToggleTopmost => &self.toggle_topmost,
             ShortcutAction::ToggleLock => &self.toggle_lock,
             ShortcutAction::Quit => &self.quit,
+            ShortcutAction::ToggleCountdown => &self.toggle_countdown,
+            ShortcutAction::CancelCountdown => &self.cancel_countdown,
         }
     }
 
@@ -134,6 +152,8 @@ impl Shortcuts {
             ShortcutAction::ToggleTopmost => self.toggle_topmost = value,
             ShortcutAction::ToggleLock => self.toggle_lock = value,
             ShortcutAction::Quit => self.quit = value,
+            ShortcutAction::ToggleCountdown => self.toggle_countdown = value,
+            ShortcutAction::CancelCountdown => self.cancel_countdown = value,
         }
     }
 }
@@ -226,6 +246,7 @@ pub struct AppConfig {
     pub always_on_top: bool,
     pub locked: bool,
     pub shortcuts: Shortcuts,
+    pub countdown_minutes: u32,
     pub appearance: Appearance,
 }
 
@@ -237,6 +258,7 @@ impl Default for AppConfig {
             always_on_top: true,
             locked: false,
             shortcuts: Shortcuts::default(),
+            countdown_minutes: 25,
             appearance: Appearance::default(),
         }
     }
@@ -267,6 +289,7 @@ fn load_config(app: &AppHandle) -> AppConfig {
     match fs::read_to_string(&source) {
         Ok(text) => {
             let mut cfg = serde_json::from_str::<AppConfig>(&text).unwrap_or_default();
+            cfg.countdown_minutes = cfg.countdown_minutes.clamp(1, 60);
             cfg.appearance = cfg.appearance.sanitized().unwrap_or_default();
             cfg
         }
@@ -603,6 +626,8 @@ struct ShortcutItem {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsState {
+    countdown_minutes: u32,
+    countdown: Option<TimerSnapshot>,
     always_on_top: bool,
     locked: bool,
     shortcuts: Vec<ShortcutItem>,
@@ -614,6 +639,8 @@ fn settings_state(app: &AppHandle) -> SettingsState {
     let cfg = state.config.lock().unwrap();
     let failed = state.failed.lock().unwrap();
     SettingsState {
+        countdown_minutes: cfg.countdown_minutes,
+        countdown: timer_snapshot(&state),
         always_on_top: cfg.always_on_top,
         locked: cfg.locked,
         appearance: cfg.appearance.clone(),
@@ -710,9 +737,64 @@ fn register_all_shortcuts(app: &AppHandle) {
     *state.failed.lock().unwrap() = failed;
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TimerSnapshot {
+    duration_ms: u64,
+    remaining_ms: i64,
+    paused: bool,
+}
+
+fn timer_snapshot(state: &AppState) -> Option<TimerSnapshot> {
+    state.countdown.lock().unwrap().sample(Instant::now()).map(
+        |(duration_ms, remaining_ms, paused)| TimerSnapshot {
+            duration_ms,
+            remaining_ms,
+            paused,
+        },
+    )
+}
+
+fn control_countdown(app: &AppHandle, cancel: bool) {
+    let state = app.state::<AppState>();
+    let minutes = state.config.lock().unwrap().countdown_minutes;
+    {
+        let mut timer = state.countdown.lock().unwrap();
+        if cancel {
+            *timer = Countdown::Idle;
+        } else {
+            timer.toggle(Instant::now(), minutes);
+        }
+    }
+    broadcast_state(app);
+}
+
+#[tauri::command]
+fn countdown_cmd(app: AppHandle, cancel: bool) {
+    control_countdown(&app, cancel);
+}
+
+#[tauri::command]
+fn set_countdown_minutes_cmd(app: AppHandle, minutes: u32) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    {
+        let mut cfg = state.config.lock().unwrap();
+        let previous = cfg.countdown_minutes;
+        cfg.countdown_minutes = minutes.clamp(1, 60);
+        if let Err(e) = write_config(&app, &cfg) {
+            cfg.countdown_minutes = previous;
+            return Err(e);
+        }
+    }
+    broadcast_state(&app);
+    Ok(())
+}
+
 fn handle_shortcut_action(app: &AppHandle, action: ShortcutAction) {
     match action {
         ShortcutAction::OpenSettings => open_settings(app),
+        ShortcutAction::ToggleCountdown => control_countdown(app, false),
+        ShortcutAction::CancelCountdown => control_countdown(app, true),
         ShortcutAction::ToggleTopmost => {
             toggle_topmost(app);
         }
@@ -902,6 +984,7 @@ fn show_window(window: WebviewWindow) -> Result<(), String> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClockState {
+    countdown: Option<TimerSnapshot>,
     clock_box: ClockBox,
     position: Option<Position>,
     always_on_top: bool,
@@ -913,6 +996,7 @@ struct ClockState {
 fn get_state(state: tauri::State<'_, AppState>) -> ClockState {
     let cfg = state.config.lock().unwrap();
     ClockState {
+        countdown: timer_snapshot(&state),
         clock_box: *state.clock_box.lock().unwrap(),
         position: cfg.position,
         always_on_top: cfg.always_on_top,
@@ -942,7 +1026,7 @@ async fn open_settings_cmd(app: AppHandle) {
     open_settings(&app);
 }
 
-/// 设置页：读取完整设置状态（置顶 / 锁定 / 4 项快捷键及注册失败标记）。
+/// 设置页：读取完整设置状态（置顶 / 锁定 / 快捷键及注册失败标记）。
 #[tauri::command]
 fn get_settings_state_cmd(app: AppHandle) -> SettingsState {
     settings_state(&app)
@@ -1328,6 +1412,8 @@ pub fn run() {
             get_settings_state_cmd,
             set_always_on_top_cmd,
             set_locked_cmd,
+            countdown_cmd,
+            set_countdown_minutes_cmd,
             preview_scale_cmd,
             set_appearance_cmd,
             reset_appearance_cmd,
@@ -1343,6 +1429,7 @@ pub fn run() {
             let cfg = load_config(&handle);
             app.manage(AppState {
                 config: Mutex::new(cfg.clone()),
+                countdown: Mutex::new(Countdown::Idle),
                 scale_preview: Mutex::new(None),
                 clock_box: Mutex::new(ClockBox::default()),
                 topmost_item: Mutex::new(None),

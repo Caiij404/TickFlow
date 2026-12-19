@@ -2,11 +2,11 @@
 """阶段 7–8 实机验证（Windows 交互式桌面会话）。
 
 阶段 7：全局快捷键
-  - 默认 4 个热键启动注册成功（Ctrl+Alt+S 打开设置 / T 切置顶 / L 切锁定 / Q 退出）
+  - 默认 6 个热键启动注册成功（Ctrl+Alt+S 打开设置 / T 切置顶 / L 切锁定 / Q 退出 / D 倒计时 / R 取消）
   - 合成 Ctrl+Alt+T / Ctrl+Alt+L / Ctrl+Alt+S 真实触发对应动作（配置 + 窗口层级 + 鼠标穿透）
   - 设置页录制新键：录制期间本应用热键暂停（按旧键不触发动作，而是被页面当作输入捕获）
   - 应用内重复键 -> 报错并保留原键；被其它程序占用的键（辅助进程 RegisterHotKey 占位）-> 报错并保留原键
-  - 清除快捷键 -> 配置为空且该热键不再触发；恢复默认 -> 4 项恢复默认并重新注册
+  - 清除快捷键 -> 配置为空且该热键不再触发；恢复默认 -> 6 项恢复默认并重新注册
   - 录制中直接关窗 -> Destroyed 兜底重新注册，热键不失效
   - 自定义热键重启后持久化（Ctrl+Alt+K 生效，旧 Ctrl+Alt+T 失效）
   - Ctrl+Alt+Q 退出进程
@@ -503,9 +503,10 @@ def main():
     # =====================================================================
     log("==== 阶段 7-A：默认全局快捷键 ====")
     defaults = {"openSettings": "Ctrl+Alt+S", "toggleTopmost": "Ctrl+Alt+T",
-                "toggleLock": "Ctrl+Alt+L", "quit": "Ctrl+Alt+Q"}
+                "toggleLock": "Ctrl+Alt+L", "quit": "Ctrl+Alt+Q",
+                "toggleCountdown": "Ctrl+Alt+D", "cancelCountdown": "Ctrl+Alt+R"}
     check(cfg()["shortcuts"] == defaults, f"默认快捷键配置正确 {cfg()['shortcuts']}")
-    log_has("shortcuts registered: 4 ok, 0 failed")
+    log_has("shortcuts registered: 6 ok, 0 failed")
 
     # Ctrl+Alt+T 切置顶：开 -> 关 -> 开
     ok = hotkey_until("T", lambda: topmost() is False, desc="topmost off")
@@ -681,7 +682,7 @@ def main():
     log(f"  restarted clock under occupied default key: pid={proc.pid} hwnd={hwnd}")
     check(proc.poll() is None and len(v46.clock_windows()) == 1, "默认热键被占用时应用照常启动运行（不崩溃）")
     log_has('shortcut register failed (toggleTopmost = "Ctrl+Alt+T")')
-    log_has("shortcuts registered: 3 ok, 1 failed")
+    log_has("shortcuts registered: 5 ok, 1 failed")
     check(cfg()["shortcuts"] == defaults, "启动时被占用的热键不改变配置（仍为默认值）")
     check(wait_for(lambda: topmost() is True, 1.0) and locked() is False, "启动状态：置顶开 / 锁定关")
 
@@ -711,7 +712,7 @@ def main():
     v46.shot_crop("p78_occupied_key_waits", srect, 20)
     v46.key(VK_ESCAPE)
     check(wait_for(lambda: v46.dlog().count("shortcut recording ended") > n_ended_before, 2.5), "Esc 取消录制 -> 恢复全局热键注册")
-    log_has("shortcuts registered: 3 ok, 1 failed")
+    log_has("shortcuts registered: 5 ok, 1 failed")
 
     # 被占用状态下「恢复默认」：提示里列出注册失败的项（红色），该行继续标红
     ensure_fg(sh)
@@ -728,10 +729,10 @@ def main():
     v46.shot_crop("p78_reset_occupied", srect, 20)
 
     # 用户改键：把「切换窗口置顶」录成 Ctrl+Alt+K -> 注册成功、标红消失、新热键生效
-    n_ok4 = v46.dlog().count("shortcuts registered: 4 ok, 0 failed")
+    n_ok6 = v46.dlog().count("shortcuts registered: 6 ok, 0 failed")
     record_combo(srect, 2, "K", desc="reassign occupied toggleTopmost to Ctrl+Alt+K")
     check(sc("toggleTopmost") == "Ctrl+Alt+K", f"改键成功 toggleTopmost={sc('toggleTopmost')!r}")
-    check(v46.dlog().count("shortcuts registered: 4 ok, 0 failed") > n_ok4, "改键后全部 4 项热键注册成功（4 ok, 0 failed）")
+    check(v46.dlog().count("shortcuts registered: 6 ok, 0 failed") > n_ok6, "改键后全部 6 项热键注册成功（6 ok, 0 failed）")
     time.sleep(0.5)
     img = v46.grab()
     red2 = screenshot_row_state(img, srect, 2)
@@ -747,7 +748,7 @@ def main():
     holder.wait(timeout=5)
     holder_proc = None
     time.sleep(0.4)
-    # 释放占用后恢复默认：4 项全部注册成功
+    # 释放占用后恢复默认：6 项全部注册成功
     ensure_fg(sh)
     ok = click_until(*spt(srect, *RESET_POS), lambda: cfg()["shortcuts"] == defaults, desc="reset after release")
     check(ok, "占用释放后恢复默认快捷键")
@@ -756,7 +757,7 @@ def main():
     red_m, green_m = screenshot_msg_state(img, srect)
     log(f"  占用释放后恢复默认提示像素: red={red_m} green={green_m}")
     check(green_m > 30 and red_m == 0, "占用释放后恢复默认：成功提示（绿色，无红色）")
-    log_has("shortcuts registered: 4 ok, 0 failed")
+    log_has("shortcuts registered: 6 ok, 0 failed")
 
     # =====================================================================
     # 阶段 7-F：清除快捷键 -> 不再触发；暂停录制中的旧热键仍然正常（录制已结束）
@@ -795,7 +796,7 @@ def main():
 
     ensure_fg(sh)
     ok = click_until(*spt(srect, *RESET_POS), lambda: cfg()["shortcuts"] == defaults, desc="reset shortcuts")
-    check(ok, f"点击「恢复默认」-> 4 项快捷键恢复默认 {cfg()['shortcuts']}")
+    check(ok, f"点击「恢复默认」-> 6 项快捷键恢复默认 {cfg()['shortcuts']}")
     log_has("shortcuts reset to defaults")
     img = v46.grab()
     red, green = screenshot_msg_state(img, srect)
@@ -917,7 +918,7 @@ def main():
     proc, hwnd = start_clock()
     CLOCK_PID = proc.pid
     check(cfg()["shortcuts"]["toggleTopmost"] == "Ctrl+Alt+K", "重启后配置仍为 toggleTopmost=Ctrl+Alt+K")
-    log_has("shortcuts registered: 4 ok, 0 failed")
+    log_has("shortcuts registered: 6 ok, 0 failed")
     check(topmost() is True, "重启后 alwaysOnTop=true")
     ok = hotkey_until("K", lambda: topmost() is False, desc="persisted hotkey off")
     check(ok, "重启后 Ctrl+Alt+K 生效（关闭置顶）")
