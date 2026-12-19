@@ -38,6 +38,7 @@ const MENU_QUIT: &str = "quit";
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     scale_preview: Mutex<Option<ScaleAnchor>>,
+    clock_box: Mutex<ClockBox>,
     /// 托盘里的"窗口置顶"勾选项，用于与其它入口同步勾选态。
     pub topmost_item: Mutex<Option<CheckMenuItem<Wry>>>,
     /// 托盘里的"锁定"勾选项。
@@ -323,7 +324,62 @@ fn clock_size(percent: u32, dpi: f64) -> tauri::PhysicalSize<u32> {
     tauri::LogicalSize::new(400.0 * scale, 170.0 * scale.max(1.0)).to_physical(dpi)
 }
 
-// 一次手势始终使用同一个起点。预览窗口只扩展一次，中间帧由 WebView 合成。
+// 原生窗口在启动时一次性留出 200% 的绘制空间。钟面框用窗口内逻辑坐标，
+// 配置仍保存钟面框的屏幕物理坐标，兼容旧版位置和不同 DPI。
+#[derive(Default, Clone, Copy, Serialize)]
+struct ClockBox {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl ClockBox {
+    fn from_rect(rect: Rect, dpi: f64) -> Self {
+        Self {
+            x: rect.x as f64 / dpi,
+            y: rect.y as f64 / dpi,
+            w: rect.w as f64 / dpi,
+            h: rect.h as f64 / dpi,
+        }
+    }
+    fn physical(self, dpi: f64) -> Rect {
+        let px = |n: f64| (n * dpi).round() as i32;
+        Rect {
+            x: px(self.x),
+            y: px(self.y),
+            w: px(self.w),
+            h: px(self.h),
+        }
+    }
+}
+
+// WebView 的透明像素也可能接收点击。只在手势期间放开区域，
+// 结束后将可见和可点击范围同时限制回钟面框，避免挡住桌面。
+#[cfg(windows)]
+fn clip_clock(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
+    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+    let hwnd = window.hwnd()?.0;
+    // SAFETY: hwnd 属于当前时钟。SetWindowRgn 成功后由系统接管区域句柄。
+    unsafe {
+        let region = CreateRectRgn(rect.x, rect.y, rect.x + rect.w, rect.y + rect.h);
+        if region.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        if SetWindowRgn(hwnd, region, 1) == 0 {
+            let err = std::io::Error::last_os_error();
+            DeleteObject(region);
+            return Err(err.into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn clip_clock(_: &WebviewWindow, _: Rect) -> tauri::Result<()> {
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 struct ScaleAnchor {
     initial: Rect,
@@ -332,9 +388,7 @@ struct ScaleAnchor {
 }
 
 impl ScaleAnchor {
-    fn capture(window: &WebviewWindow) -> tauri::Result<Self> {
-        let pos = window.outer_position()?;
-        let size = window.outer_size()?;
+    fn capture(window: &WebviewWindow, initial: Rect) -> tauri::Result<Self> {
         let area = window.current_monitor()?.map(|m| {
             let a = m.work_area();
             Rect {
@@ -345,15 +399,30 @@ impl ScaleAnchor {
             }
         });
         Ok(Self {
-            initial: Rect {
-                x: pos.x,
-                y: pos.y,
-                w: size.width as i32,
-                h: size.height as i32,
-            },
+            initial,
             area,
             dpi: window.scale_factor()?,
         })
+    }
+
+    fn local(window: &WebviewWindow, state: &AppState) -> tauri::Result<Self> {
+        let pos = window.outer_position()?;
+        let dpi = window.scale_factor()?;
+        let initial = state.clock_box.lock().unwrap().physical(dpi);
+        let mut anchor = Self::capture(window, initial)?;
+        if let Some(area) = &mut anchor.area {
+            area.x -= pos.x;
+            area.y -= pos.y;
+        }
+        Ok(anchor)
+    }
+
+    fn local_bounds(self, percent: u32) -> Rect {
+        let mut r = self.bounds(percent);
+        let frame = clock_size(200, self.dpi);
+        r.x = r.x.clamp(0, frame.width as i32 - r.w);
+        r.y = r.y.clamp(0, frame.height as i32 - r.h);
+        r
     }
 
     fn bounds(self, percent: u32) -> Rect {
@@ -396,52 +465,40 @@ impl ScaleAnchor {
             h: size.height as i32,
         }
     }
-
-    fn transform(self, target: Rect) -> [f64; 3] {
-        let frame = self.bounds(200);
-        [
-            (target.x - frame.x) as f64 / self.dpi + (target.w - frame.w) as f64 / (2.0 * self.dpi),
-            (target.y - frame.y) as f64 / self.dpi + (target.h - frame.h) as f64 / (2.0 * self.dpi),
-            target.w as f64 / frame.w as f64,
-        ]
-    }
 }
 
-fn place_clock(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
-    window.set_size(tauri::PhysicalSize::new(rect.w as u32, rect.h as u32))?;
-    window.set_position(PhysicalPosition::new(rect.x, rect.y))
+// 只在首次显示前调整原生窗口。后续点击、拖动和提交共用同一坐标系。
+fn prepare_clock(
+    window: &WebviewWindow,
+    target: Position,
+    percent: u32,
+) -> tauri::Result<ClockBox> {
+    window.set_position(PhysicalPosition::new(target.x, target.y))?;
+    let dpi = window.scale_factor()?;
+    let size = clock_size(percent, dpi);
+    let initial = Rect {
+        x: target.x,
+        y: target.y,
+        w: size.width as i32,
+        h: size.height as i32,
+    };
+    let frame = ScaleAnchor::capture(window, initial)?.bounds(200);
+    let local = Rect {
+        x: (target.x - frame.x).clamp(0, frame.w - initial.w),
+        y: (target.y - frame.y).clamp(0, frame.h - initial.h),
+        ..initial
+    };
+    window.set_size(clock_size(200, dpi))?;
+    window.set_position(PhysicalPosition::new(
+        target.x - local.x,
+        target.y - local.y,
+    ))?;
+    clip_clock(window, local)?;
+    Ok(ClockBox::from_rect(local, dpi))
 }
 
 #[tauri::command]
-fn preview_scale_cmd(app: AppHandle, percent: u32) -> Result<(), String> {
-    let window = app
-        .get_webview_window(CLOCK_LABEL)
-        .ok_or("时钟窗口已关闭")?;
-    let state = app.state::<AppState>();
-    let current = *state.scale_preview.lock().unwrap();
-    let anchor = match current {
-        Some(anchor) => anchor,
-        None => {
-            let anchor = ScaleAnchor::capture(&window).map_err(|e| e.to_string())?;
-            *state.scale_preview.lock().unwrap() = Some(anchor);
-            if let Err(e) = place_clock(&window, anchor.bounds(200)) {
-                let _ = place_clock(&window, anchor.initial);
-                *state.scale_preview.lock().unwrap() = None;
-                return Err(e.to_string());
-            }
-            anchor
-        }
-    };
-    let target = anchor.bounds(percent.clamp(50, 200));
-    window
-        .emit(
-            "scale-preview",
-            [anchor.transform(anchor.initial), anchor.transform(target)],
-        )
-        .map_err(|e| e.to_string())
-}
-
-fn resize_clock(app: &AppHandle, percent: u32) -> tauri::Result<()> {
+fn preview_scale_cmd(app: AppHandle, percent: u32) -> tauri::Result<()> {
     let window = app
         .get_webview_window(CLOCK_LABEL)
         .ok_or(tauri::Error::WindowNotFound)?;
@@ -449,17 +506,46 @@ fn resize_clock(app: &AppHandle, percent: u32) -> tauri::Result<()> {
     let current = *state.scale_preview.lock().unwrap();
     let anchor = match current {
         Some(anchor) => anchor,
-        None => ScaleAnchor::capture(&window)?,
+        None => {
+            let anchor = ScaleAnchor::local(&window, &state)?;
+            let size = clock_size(200, anchor.dpi);
+            clip_clock(
+                &window,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: size.width as i32,
+                    h: size.height as i32,
+                },
+            )?;
+            *state.scale_preview.lock().unwrap() = Some(anchor);
+            anchor
+        }
     };
-    let result = place_clock(&window, anchor.bounds(percent));
-    if result.is_err() {
-        let _ = place_clock(&window, anchor.initial);
-    }
-    if current.is_some() {
-        *state.scale_preview.lock().unwrap() = None;
-        let _ = window.emit("scale-preview", ());
-    }
-    result
+    let target = anchor.local_bounds(percent.clamp(50, 200));
+    window.emit("scale-preview", ClockBox::from_rect(target, anchor.dpi))
+}
+
+fn resize_clock(app: &AppHandle, percent: u32) -> tauri::Result<Position> {
+    let window = app
+        .get_webview_window(CLOCK_LABEL)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    let state = app.state::<AppState>();
+    let current = state.scale_preview.lock().unwrap().take();
+    let anchor = match current {
+        Some(a) => a,
+        None => ScaleAnchor::local(&window, &state)?,
+    };
+    let pos = window.outer_position()?;
+    let rect = anchor.local_bounds(percent);
+    let view = ClockBox::from_rect(rect, anchor.dpi);
+    clip_clock(&window, rect)?;
+    *state.clock_box.lock().unwrap() = view;
+    window.emit("scale-commit", view)?;
+    Ok(Position {
+        x: pos.x + rect.x,
+        y: pos.y + rect.y,
+    })
 }
 
 /// 决定窗口初始位置：上次位置仍可见则沿用，否则放到主屏右上角（留边距）。
@@ -467,10 +553,9 @@ fn resolve_initial_position(
     app: &AppHandle,
     window: &WebviewWindow,
     saved: Option<Position>,
+    percent: u32,
 ) -> Position {
-    let size = window
-        .outer_size()
-        .unwrap_or(tauri::PhysicalSize::new(400, 170));
+    let size = clock_size(percent, window.scale_factor().unwrap_or(1.0));
     let (w, h) = (size.width as i32, size.height as i32);
     let monitors = monitor_rects(app);
 
@@ -817,6 +902,7 @@ fn show_window(window: WebviewWindow) -> Result<(), String> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClockState {
+    clock_box: ClockBox,
     position: Option<Position>,
     always_on_top: bool,
     locked: bool,
@@ -827,6 +913,7 @@ struct ClockState {
 fn get_state(state: tauri::State<'_, AppState>) -> ClockState {
     let cfg = state.config.lock().unwrap();
     ClockState {
+        clock_box: *state.clock_box.lock().unwrap(),
         position: cfg.position,
         always_on_top: cfg.always_on_top,
         locked: cfg.locked,
@@ -886,15 +973,22 @@ fn set_appearance_cmd(app: AppHandle, appearance: Appearance) -> Result<Settings
     let old_scale = state.config.lock().unwrap().appearance.clock_scale;
     // 移动窗口会触发 Moved 回调，该回调也需要配置锁。
     let previewing = state.scale_preview.lock().unwrap().is_some();
-    if previewing || next.clock_scale != old_scale {
-        resize_clock(&app, next.clock_scale).map_err(|e| format!("调整时钟大小失败：{e}"))?;
-    }
+    let position = if previewing || next.clock_scale != old_scale {
+        Some(resize_clock(&app, next.clock_scale).map_err(|e| format!("调整时钟大小失败：{e}"))?)
+    } else {
+        None
+    };
     {
         let mut cfg = state.config.lock().unwrap();
         let old = cfg.appearance.clone();
+        let old_pos = cfg.position;
+        if position.is_some() {
+            cfg.position = position;
+        }
         cfg.appearance = next.clone();
         if let Err(e) = write_config(&app, &cfg) {
             cfg.appearance = old;
+            cfg.position = old_pos;
             drop(cfg);
             if next.clock_scale != old_scale {
                 let _ = resize_clock(&app, old_scale);
@@ -1250,6 +1344,7 @@ pub fn run() {
             app.manage(AppState {
                 config: Mutex::new(cfg.clone()),
                 scale_preview: Mutex::new(None),
+                clock_box: Mutex::new(ClockBox::default()),
                 topmost_item: Mutex::new(None),
                 lock_item: Mutex::new(None),
                 registered: Mutex::new(Vec::new()),
@@ -1260,16 +1355,18 @@ pub fn run() {
             let window = app
                 .get_webview_window(CLOCK_LABEL)
                 .expect("window `clock` is declared in tauri.conf.json");
-            window.set_size(clock_size(
+            let target = resolve_initial_position(
+                &handle,
+                &window,
+                cfg.position,
                 cfg.appearance.clock_scale,
-                window.scale_factor()?,
-            ))?;
-            let target = resolve_initial_position(&handle, &window, cfg.position);
+            );
 
             // 恢复持久化的置顶 / 锁定状态（锁定在启动时即生效）。
             let _ = window.set_always_on_top(cfg.always_on_top);
             let _ = window.set_ignore_cursor_events(cfg.locked);
-            let _ = window.set_position(PhysicalPosition::new(target.x, target.y));
+            let view = prepare_clock(&window, target, cfg.appearance.clock_scale)?;
+            *handle.state::<AppState>().clock_box.lock().unwrap() = view;
 
             // 把解析后的位置落盘（首次启动记录默认位置；失效位置被夹回后也被记录）。
             {
@@ -1284,12 +1381,29 @@ pub fn run() {
             // 拖动（或任何来源的移动）结束后位置即落盘：监听窗口 Moved 事件。
             let move_handle = handle.clone();
             window.on_window_event(move |event| {
+                if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+                    if let Some(clock) = move_handle.get_webview_window(CLOCK_LABEL) {
+                        let state = move_handle.state::<AppState>();
+                        let bounds = state.clock_box.lock().unwrap().physical(*scale_factor);
+                        let _ = clip_clock(&clock, bounds);
+                    }
+                }
                 if let WindowEvent::Moved(pos) = event {
-                    let p = Position { x: pos.x, y: pos.y };
                     let state = move_handle.state::<AppState>();
                     if state.scale_preview.lock().unwrap().is_some() {
                         return;
                     }
+                    let Some(clock) = move_handle.get_webview_window(CLOCK_LABEL) else {
+                        return;
+                    };
+                    let Ok(dpi) = clock.scale_factor() else {
+                        return;
+                    };
+                    let offset = state.clock_box.lock().unwrap().physical(dpi);
+                    let p = Position {
+                        x: pos.x + offset.x,
+                        y: pos.y + offset.y,
+                    };
                     let mut guard = state.config.lock().unwrap();
                     if guard.position != Some(p) {
                         guard.position = Some(p);

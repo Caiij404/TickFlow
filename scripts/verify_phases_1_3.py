@@ -6,11 +6,12 @@
   1. 透明无边框：对比"启动前 / 启动后"整屏截图，窗口矩形内只有字形像素发生变化；
      窗口无标题栏、无边框、无最小化/最大化/关闭按钮（截图肉眼可见 + 窗口样式检查）。
   2. 走时：截图上显示 HH:mm，跨整分后数字发生变化。
-  3. 拖动 + 位置持久化：合成鼠标按住数字拖动 -> 读取 GetWindowRect 与 config.json；
+  3. 拖动 + 位置持久化：合成鼠标按住数字拖动 -> 读取钟面区域与 config.json；
      结束进程重启 -> 窗口回到拖动后的位置。
 
 输出：TickFlow/verify-output/ 下的截图与 report.txt
 """
+from window_bounds import get_rect, native_rect
 import ctypes
 import ctypes.wintypes as wt
 import json
@@ -88,12 +89,6 @@ def wait_for_window(pid, timeout=20.0):
                 return hwnd
         time.sleep(0.1)
     return None
-
-
-def get_rect(hwnd):
-    r = wt.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(r))
-    return (r.left, r.top, r.right, r.bottom)
 
 
 def virtual_screen():
@@ -251,7 +246,7 @@ def main():
         "窗口不应带可调边框/最小化/最大化按钮样式位"
     if si["DWM_EXTENDED_FRAME_BOUNDS"] is not None:
         log(f"DWM extended frame bounds = {si['DWM_EXTENDED_FRAME_BOUNDS']} (应等于窗口矩形，无系统边框/阴影/标题栏外扩)")
-        assert si["DWM_EXTENDED_FRAME_BOUNDS"] == list(rect), "窗口存在 DWM 系统边框/阴影"
+        assert si["DWM_EXTENDED_FRAME_BOUNDS"] == list(native_rect(hwnd)), "窗口存在 DWM 系统边框/阴影"
 
     cfg = read_config()
     log(f"config after first launch = {json.dumps(cfg, ensure_ascii=False)}")

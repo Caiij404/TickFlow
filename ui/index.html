@@ -26,16 +26,16 @@
     #clock {
       position: fixed;
       inset: 0;
-      display: flex;
-      align-items: center;
       cursor: move;
     }
 
     #face {
       display: block;
-      width: 100%;
-      height: auto;
-      aspect-ratio: 400 / 170;
+      position: absolute;
+      width: 400px;
+      height: 170px;
+      transform-origin: 0 0;
+      will-change: transform;
       cursor: move;
     }
 
@@ -63,7 +63,7 @@
       align-items: center;
       gap: 8px;
       width: 100%;
-      padding: 7px 10px;
+      padding: 6px 10px;
       background: transparent;
       border: 0;
       border-radius: 6px;
@@ -78,10 +78,9 @@
     #menu .tick { width: 14px; flex: none; text-align: center; opacity: 0; }
     #menu .mi[aria-checked="true"] .tick { opacity: 1; }
     #menu .sep { height: 1px; margin: 5px 6px; background: rgba(255, 255, 255, 0.12); }
-    @media (max-width: 230px) {
-      #menu { box-sizing: border-box; min-width: 0; width: calc(100% - 8px); font-size: 12px; }
-      #menu .mi { padding-inline: 4px; gap: 4px; }
-    }
+    #menu.compact { box-sizing: border-box; min-width: 0; width: 192px; font-size: 12px; }
+    #menu.compact .mi { padding-inline: 4px; gap: 4px; }
+    #menu.compact .lock-detail { display: none; }
   </style>
 </head>
 <body>
@@ -93,7 +92,7 @@
     <button type="button" class="mi" role="menuitem" data-act="settings"><span class="tick"></span><span>设置…</span></button>
     <div class="sep"></div>
     <button type="button" class="mi" role="menuitemcheckbox" data-act="topmost" aria-checked="true"><span class="tick">✓</span><span>窗口置顶</span></button>
-    <button type="button" class="mi" role="menuitemcheckbox" data-act="lock" aria-checked="false"><span class="tick">✓</span><span>锁定（不可移动 · 鼠标穿透）</span></button>
+    <button type="button" class="mi" role="menuitemcheckbox" data-act="lock" aria-checked="false"><span class="tick">✓</span><span>锁定（<span class="lock-detail">不可移动 · </span>鼠标穿透）</span></button>
     <div class="sep"></div>
     <button type="button" class="mi" role="menuitem" data-act="quit"><span class="tick"></span><span>退出应用</span></button>
   </div>
@@ -104,7 +103,21 @@
       const tauri = window.__TAURI__;
       const invoke = tauri && tauri.core && tauri.core.invoke;
 
-      const clock = TickFlow.create(document.getElementById('face'), { fitWindow: true });
+      const face = document.getElementById('face');
+      const clock = TickFlow.create(face, { fitWindow: true });
+      let bounds = { x: 0, y: 0, w: 400, h: 170 };
+      let lastTransform;
+      function placeFace(box, preview = false) {
+        if (!preview) bounds = box;
+        const scale = box.w / 400;
+        const top = box.y + (box.h - 170 * scale) / 2;
+        // 预览与提交保持同一变换，禁止在两次绘制之间退回原尺寸。
+        const target = 'translate(' + box.x + 'px,' + top + 'px) scale(' + scale + ')';
+        if (lastTransform === target) return;
+        lastTransform = target;
+        face.style.transition = preview ? 'transform 65ms ease-out' : 'none';
+        face.style.transform = target;
+      }
       const applyAppearance = clock.applyAppearance;
       function frame() {
         clock.draw(new Date());
@@ -117,6 +130,7 @@
 
       function applyState(s) {
         appState = { alwaysOnTop: !!s.alwaysOnTop, locked: !!s.locked };
+        if (s.clockBox) placeFace(s.clockBox);
         if (s.appearance) applyAppearance(s.appearance);
         if (appState.locked) closeMenu();
         syncMenu();
@@ -132,29 +146,15 @@
 
       // 托盘、设置页和全局快捷键均可改变锁定状态。
       const listen = tauri && tauri.event && tauri.event.listen;
+      let ready;
       if (listen) {
-        const face = document.getElementById('face');
-        const transform = ([x,y,s]) => 'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
-        listen('scale-preview', ({ payload }) => {
-          if (!payload) {
-            face.style.transition = '';
-            face.style.transform = '';
-            return;
-          }
-          const [initial, target] = payload;
-          if (!face.style.transform) {
-            face.style.transform = transform(initial);
-            // 仅首次读取布局，建立过渡起点。之后每帧只改合成变换。
-            face.getBoundingClientRect();
-            face.style.transition = 'transform 65ms ease-out';
-          }
-          face.style.transform = transform(target);
-        }).catch(console.error);
-        listen('settings-state', ({ payload }) => {
+        listen('scale-preview', ({ payload }) => placeFace(payload, true)).catch(console.error);
+        listen('scale-commit', ({ payload }) => placeFace(payload)).catch(console.error);
+        ready = listen('settings-state', ({ payload }) => {
           if (payload) applyState(payload);
         }).catch(console.error).finally(refreshState);
       } else {
-        refreshState();
+        ready = refreshState();
       }
 
       // ---------------- 右键菜单 ----------------
@@ -169,12 +169,13 @@
 
       function openMenu(x, y) {
         syncMenu();
+        menuEl.classList.toggle('compact', bounds.w <= 230);
         menuEl.classList.add('open');
         menuEl.setAttribute('aria-hidden', 'false');
         const mw = menuEl.offsetWidth;
         const mh = menuEl.offsetHeight;
-        const px = Math.max(4, Math.min(x, window.innerWidth - mw - 4));
-        const py = Math.max(4, Math.min(y, window.innerHeight - mh - 4));
+        const px = Math.max(bounds.x + 4, Math.min(x, bounds.x + bounds.w - mw - 4));
+        const py = Math.max(bounds.y + 4, Math.min(y, bounds.y + bounds.h - mh - 4));
         menuEl.style.left = px + 'px';
         menuEl.style.top = py + 'px';
         // 打开即聚焦第一项，便于键盘操作（↑↓ 切换，Enter 执行，Esc 关闭）
@@ -267,11 +268,11 @@
       });
 
       // 页面首帧绘制完成后再显示窗口，避免在错误位置闪一下白底。
-      requestAnimationFrame(() => requestAnimationFrame(() => {
+      ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
         if (invoke) {
           invoke('show_window').catch((err) => console.error('show_window failed', err));
         }
-      }));
+      })));
     })();
   </script>
 </body>

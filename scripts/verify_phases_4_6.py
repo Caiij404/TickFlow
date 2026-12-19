@@ -11,6 +11,7 @@
     托盘走 任务栏底边唤出 -> 溢出区箭头 -> TickFlow 图标右键 -> 点菜单项。
   - 截图存到 verify-output/p46_*.png，日志存 verify-output/p46_report.txt。
 """
+from window_bounds import get_rect
 import ctypes
 import ctypes.wintypes as wt
 import json
@@ -103,12 +104,6 @@ def root_title_of_point(x, y):
     """屏幕上 (x, y) 处最上层可见窗口（提升到顶层窗口后）的标题。"""
     h = user32.WindowFromPoint(POINT(int(x), int(y)))
     return window_title(root_of(h))
-
-
-def get_rect(hwnd):
-    r = wt.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(r))
-    return (r.left, r.top, r.right, r.bottom)
 
 
 def clock_windows():

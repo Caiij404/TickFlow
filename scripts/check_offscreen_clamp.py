@@ -2,6 +2,7 @@
 """补充检查：配置里的位置已不可见（-9000,-9000）时，启动应夹回主屏右上角默认位置 (3070, 70)。
 输出：verify-output/clamp_check.txt
 """
+from window_bounds import get_rect
 import ctypes, ctypes.wintypes as wt, json, os, subprocess, time
 
 try:
@@ -48,12 +49,6 @@ def find_clock(pid, timeout=15.0):
     return None
 
 
-def rect_of(h):
-    r = wt.RECT()
-    user32.GetWindowRect(h, ctypes.byref(r))
-    return (r.left, r.top, r.right, r.bottom)
-
-
 subprocess.run(["taskkill", "/F", "/IM", "TickFlow.exe"], capture_output=True)
 time.sleep(0.5)
 os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -63,7 +58,7 @@ with open(CONFIG, "w", encoding="utf-8") as f:
 proc = subprocess.Popen([EXE], cwd=os.path.dirname(EXE))
 hwnd = find_clock(proc.pid)
 time.sleep(1.0)
-rect = rect_of(hwnd) if hwnd else None
+rect = get_rect(hwnd) if hwnd else None
 log(f"invalid saved position (-9000,-9000) -> actual window rect = {rect}")
 with open(CONFIG, "r", encoding="utf-8") as f:
     cfg = json.load(f)

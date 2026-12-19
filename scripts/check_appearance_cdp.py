@@ -160,6 +160,52 @@ def wait_until(pred, timeout=8.0, step=0.15):
     return None
 
 
+def check_scale_gesture(clock, settings, target, drag=False):
+    """从按下前采样到提交后的稳定帧，检查轨道点击、滑块按压及松手。"""
+    start, left, span, y = settings.eval("""(() => {
+        const r = scaleRange.getBoundingClientRect();
+        const thumb = 14;
+        return [scaleRange.valueAsNumber, r.left + thumb / 2, r.width - thumb, r.top + r.height / 2];
+    })()""")
+
+    def mouse(kind, value):
+        settings.call("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1,
+                      buttons=0 if kind == "mouseReleased" else 1,
+                      x=left + span * (value - 50) / 150, y=y)
+
+    clock.eval("""(() => {
+        const probe = window.scaleProbe = { widths: [], resizes: 0 };
+        probe.resize = () => probe.resizes++;
+        window.addEventListener('resize', probe.resize);
+        function sample() {
+            probe.widths.push(face.getBoundingClientRect().width);
+            probe.id = requestAnimationFrame(sample);
+        }
+        sample();
+    })()""")
+    mouse("mousePressed", start if drag else target)
+    time.sleep(0.1)
+    if drag and target != start:
+        for i in range(1, 17):
+            mouse("mouseMoved", start + (target - start) * i / 16)
+            time.sleep(0.015)
+    mouse("mouseReleased", target)
+    time.sleep(0.35)
+    widths, resizes = clock.eval("""(() => {
+        const p = window.scaleProbe;
+        cancelAnimationFrame(p.id);
+        window.removeEventListener('resize', p.resize);
+        delete window.scaleProbe;
+        return [p.widths, p.resizes];
+    })()""")
+    end = settings.eval("scaleRange.valueAsNumber")
+    lo, hi = sorted((start * 4, end * 4))
+    check(abs(end - target) <= 1 and len(widths) > 2 and resizes == 0
+          and min(widths) >= lo - 1 and max(widths) <= hi + 1
+          and abs(widths[-1] - end * 4) <= 1,
+          f"缩放 {start}% 到 {end}% 无跳变，窗口变化 {resizes} 次，宽度 {min(widths):.1f}–{max(widths):.1f}")
+
+
 def kill_all():
     subprocess.run(["taskkill", "/F", "/IM", "TickFlow.exe"], capture_output=True)
     time.sleep(0.8)
@@ -226,6 +272,10 @@ def main():
 
         # 通用设置只缩放桌面钟面，预览比例与笔画参数保持不变。
         try:
+            check_scale_gesture(clock, st, 115)
+            check_scale_gesture(clock, st, 115, drag=True)
+            check_scale_gesture(clock, st, 161, drag=True)
+            check_scale_gesture(clock, st, 100)
             # 连续拖动阶段只合成画面，不重建位图，也不提交临时尺寸。
             original_width = clock.eval("face.width")
             original_mtime = os.stat(CONFIG).st_mtime_ns
@@ -245,13 +295,13 @@ def main():
                   "拖动期间预览实时变化，画布尺寸和配置文件保持不变")
             st.eval("scaleRange.dispatchEvent(new Event('change'))")
             check(wait_until(lambda: (dump_cfg() or {}).get("appearance") == {**default_ap, "clockScale": 50}
-                             and clock.eval("Math.abs(innerWidth-200)<=1 && Math.abs(face.width/face.height-400/170)<0.03")
+                             and clock.eval("Math.abs(face.getBoundingClientRect().width-200)<=1 && Math.abs(face.width/face.height-400/170)<0.03")
                              and st.eval("scaleValue.value==='50%'")),
                   "数字等比缩小到 50%，其余设置保持不变")
         finally:
             st.eval("resetScale.click()")
         check(wait_until(lambda: (dump_cfg() or {}).get("appearance") == default_ap
-                         and clock.eval("Math.abs(innerWidth-400)<=1")),
+                         and clock.eval("Math.abs(face.getBoundingClientRect().width-400)<=1")),
               "恢复原大小后回到 100%")
 
         # 2) 点「钟面外观」

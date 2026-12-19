@@ -4,6 +4,7 @@
 拼成 2x2 对比图 verify-output/p9_water_sheet.png，并逐张保存 p9_water_XXs.png。
 结束时只结束本脚本启动的进程，并清理本次运行生成的 config.json / debug.log。
 """
+from window_bounds import get_rect
 import ctypes
 import ctypes.wintypes as wt
 import os
@@ -35,9 +36,7 @@ def clock_rect():
             buf = ctypes.create_unicode_buffer(128)
             user32.GetWindowTextW(hwnd, buf, 128)
             if buf.value == "TickFlow":
-                r = wt.RECT()
-                user32.GetWindowRect(hwnd, ctypes.byref(r))
-                found.append((r.left, r.top, r.right, r.bottom))
+                found.append(get_rect(hwnd))
         return True
 
     user32.EnumWindows(cb, 0)
