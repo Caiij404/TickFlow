@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>画布恢复与描边检查</title>
+<script src="../ui/sand.js"></script>
+<script src="../ui/clock.js"></script>
+<pre id="result"></pre>
+<script>
+const report = {checks:0, failures:[]};
+function check(ok, name) {
+  report.checks++;
+  if (!ok) report.failures.push(name);
+}
+const events = [];
+const face = document.createElement('canvas');
+const ctx = face.getContext('2d', {willReadFrequently:true});
+const clock = TickFlow.create(face, {
+  fitWindow:true,
+  onContextChange:(layer, event) => events.push(layer + '/' + event)
+});
+const date = new Date(2026,11,20,0,55,30);
+const frame = {durationMs:120000,remainingMs:87000,paused:false};
+
+// 仅在测试页观察绘制来源。按实际合成顺序取得描边、蒙版和纸堆/沙纹。
+function render(mode) {
+  const proto = CanvasRenderingContext2D.prototype;
+  const draw = proto.drawImage;
+  const sources = [];
+  let mask, texture;
+  proto.drawImage = function(source, ...args) {
+    if (this===ctx) sources.push(source);
+    else if (this.globalCompositeOperation==='destination-in') mask=source;
+    else if (this.globalCompositeOperation==='source-over') texture=source;
+    draw.call(this,source,...args);
+  };
+  try {
+    if (mode==='sand') clock.drawCountdown(frame);
+    else clock.draw(date);
+  } finally {
+    proto.drawImage=draw;
+  }
+  const pixels=ctx.getImageData(0,0,face.width,face.height).data;
+  let black=0,fill=0;
+  for (let i=0; i<pixels.length; i+=4) {
+    if (pixels[i+3]<190) continue;
+    if (pixels[i]+pixels[i+1]+pixels[i+2]<30) black++;
+    else fill++;
+  }
+  return {face,content:sources[0],outline:sources[1],mask,texture,black,fill};
+}
+
+for (const clockScale of [159,50,200]) {
+  for (const mode of ['sand','confetti','water']) {
+    const label=mode+'/'+clockScale;
+    clock.applyAppearance({clockScale,digitStyle:clockScale===50?'round':'square',
+      fatness:34,outlineColor:'black',secondsEffect:mode,paperOverflow:false,waterColor:'white'});
+    const before=render(mode);
+    check(before.black>100 && before.fill>100,label+' 初始');
+    for (const key of ['mask','outline']) {
+      check(before[key].getContext('2d').getContextAttributes().willReadFrequently,label+' '+key);
+    }
+    // 模拟单层恢复和图形进程重启时多层同时恢复。时间保持不变，不能等换分。
+    const groups=[['outline'],['mask'],['face','content']];
+    if (mode!=='water') groups.push(['texture'],['face','content','texture']);
+    for (const keys of groups) {
+      const layers=render(mode);
+      events.length=0;
+      for (const key of keys) {
+        layers[key].dispatchEvent(new Event('contextlost'));
+        layers[key].width=layers[key].width;
+      }
+      for (const key of keys.slice().reverse()) layers[key].dispatchEvent(new Event('contextrestored'));
+      const after=render(mode);
+      const desc=label+' '+keys;
+      check(events.length===2*keys.length,desc+' 事件');
+      check(after.black===before.black && after.fill===before.fill,desc+' 恢复');
+    }
+  }
+}
+document.getElementById('result').textContent=JSON.stringify(report);
+</script>

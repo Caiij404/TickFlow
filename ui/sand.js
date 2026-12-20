@@ -34,8 +34,8 @@ const TickSand = (() => {
     };
   }
 
-  function create() {
-    const bed = document.createElement('canvas');
+  function create(sand) {
+    const bed = sand.canvas;
     bed.width = 800;
     bed.height = 340;
     const grains = [], sweep = [];
@@ -43,7 +43,6 @@ const TickSand = (() => {
     const rand = () => (seed = (Math.imul(1664525,seed)+1013904223)>>>0)/4294967296;
 
     // 细砂和沉积层只烘焙一次。风蚀改变表面，尚未露出的纹理保持静止。
-    const sand = bed.getContext('2d');
     sand.scale(2,2);
     const tone = sand.createLinearGradient(0,38,0,132);
     for (const [p,c] of [[0,'#fff0af'],[.34,'#f6bd5a'],[.76,'#e89735'],[1,'#b6591b']]) tone.addColorStop(p,c);

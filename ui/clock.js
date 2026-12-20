@@ -75,16 +75,34 @@ const TickFlow = (() => {
     }
   };
 
-  function create(faceEl, { fitWindow = false } = {}) {
+  function create(faceEl, { fitWindow = false, onContextChange } = {}) {
     const pad = (n) => (n < 10 ? '0' + n : '' + n);
+    let lastText = '', oldEdge = null, plan = null, sand = null;
 
-    const fctx = faceEl.getContext('2d');
-    const maskEl = document.createElement('canvas');
-    const mctx = maskEl.getContext('2d');
-    const waterEl = document.createElement('canvas');
+    // WebView2 可分别回收各个画布的位图。恢复时连同依赖位图的状态一起作废，
+    // 包括已画入纸堆的张数和沙纹。下一帧按当前时间重建，不能只看分钟是否变化。
+    function watch(canvas, name) {
+      for (const event of ['contextlost', 'contextrestored']) {
+        canvas.addEventListener(event, () => {
+          lastText = '';
+          oldEdge = plan = sand = null;
+          onContextChange?.(name, event);
+        });
+      }
+      return canvas;
+    }
+
+    // 长期复用的静态图层统一请求软件光栅化。每帧变化的画布仍由 WebView2 加速。
+    function staticLayer(name) {
+      const layer = watch(document.createElement('canvas'), name);
+      return layer.getContext('2d', { willReadFrequently: true });
+    }
+
+    const fctx = watch(faceEl, 'face').getContext('2d');
+    const mctx = staticLayer('mask'), maskEl = mctx.canvas;
+    const waterEl = watch(document.createElement('canvas'), 'content');
     const wctx = waterEl.getContext('2d');
-    const edgeEl = document.createElement('canvas');
-    const ectx = edgeEl.getContext('2d');
+    const ectx = staticLayer('outline'), edgeEl = ectx.canvas;
 
     const OUTLINE = 3.4;
     const CHANNEL = 14;
@@ -139,8 +157,24 @@ const TickFlow = (() => {
     square[9].addPath(square[6], new DOMMatrix([-1, 0, 0, -1, 38, 68]));
     let cssW = 0, cssH = 0, dpr = 1;
     let geo = null;
-    let lastText = '';
-
+    function ensureLayers(text, crossfade = false) {
+      // 各层的恢复事件并不一定在同一帧到达。恢复前不要把空图层当作新缓存。
+      if (fctx.isContextLost?.() || wctx.isContextLost?.() ||
+          mctx.isContextLost?.() || ectx.isContextLost?.()) return false;
+      if (text !== lastText) {
+        oldEdge = null;
+        if (crossfade && lastText[2] === '~') {
+          const previous = staticLayer('previous-outline');
+          oldEdge = previous.canvas;
+          oldEdge.width = edgeEl.width;
+          oldEdge.height = edgeEl.height;
+          previous.drawImage(edgeEl, 0, 0);
+        }
+        rebuildLayers(text);
+        lastText = text;
+      }
+      return true;
+    }
 
     function rebuildLayers(text) {
       const width = CHANNEL + fat;
@@ -394,9 +428,8 @@ const TickFlow = (() => {
     }
 
     // 独立于字形的连续纸堆。先在整块平面上计算，最后由公共字形蒙版裁剪。
-    const pile = document.createElement('canvas');
+    const pile = watch(document.createElement('canvas'), 'pile');
     const pileCtx = pile.getContext('2d');
-    let plan = null;
     const TAU = 2 * Math.PI;
     const clamp01 = x => Math.max(0, Math.min(1, x));
 
@@ -652,23 +685,13 @@ const TickFlow = (() => {
       }
     }
 
-    let sand, oldEdge;
     function drawCountdown(snapshot) {
       resize();
-      if (!sand) sand = TickSand.create();
       const s = TickSand.phase(snapshot);
       const key = s.text.replace(':','~');
       const elapsed = s.ended ? -snapshot.remainingMs/1000 : s.t;
-      if (key !== lastText) {
-        oldEdge = null;
-        if (lastText[2] === '~' && !s.first && elapsed < .24) {
-          oldEdge = document.createElement('canvas');
-          oldEdge.width = edgeEl.width; oldEdge.height = edgeEl.height;
-          oldEdge.getContext('2d').drawImage(edgeEl,0,0);
-        }
-        rebuildLayers(key);
-        lastText = key;
-      }
+      if (!ensureLayers(key, !s.first && elapsed < .24)) return;
+      if (!sand) sand = TickSand.create(staticLayer('sand'));
       wctx.setTransform(dpr,0,0,dpr,0,0);
       wctx.clearRect(0,0,cssW,cssH);
       sand.fill(wctx,s,geo);
@@ -708,10 +731,8 @@ const TickFlow = (() => {
     function draw(now, seconds = now.getSeconds() + now.getMilliseconds() / 1000) {
       resize();
       const text = pad(now.getHours()) + ':' + pad(now.getMinutes());
-      if (text !== lastText) {
-        rebuildLayers(text);
-        lastText = text;
-      }
+      if (appearance.secondsEffect === 'confetti' && pileCtx.isContextLost?.()) return;
+      if (!ensureLayers(text)) return;
       wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       wctx.clearRect(0, 0, cssW, cssH);
       wctx.save();

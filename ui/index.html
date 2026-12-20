@@ -105,7 +105,12 @@
       const invoke = tauri && tauri.core && tauri.core.invoke;
 
       const face = document.getElementById('face');
-      const clock = TickFlow.create(face, { fitWindow: true });
+      const clock = TickFlow.create(face, {
+        fitWindow: true,
+        onContextChange(layer, event) {
+          if (invoke) invoke('debug_log_from_frontend', { msg: 'canvas ' + layer + ' ' + event }).catch(console.error);
+        }
+      });
       let bounds = { x: 0, y: 0, w: 400, h: 170 };
       let lastTransform;
       function placeFace(box, preview = false) {
