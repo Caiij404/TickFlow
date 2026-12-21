@@ -381,7 +381,10 @@ impl ClockBox {
 // 结束后将可见和可点击范围同时限制回钟面框，避免挡住桌面。
 #[cfg(windows)]
 fn clip_clock(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
-    use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateRectRgn, DeleteObject, RedrawWindow, SetWindowRgn, RDW_ALLCHILDREN,
+        RDW_INVALIDATE, RDW_UPDATENOW,
+    };
     let hwnd = window.hwnd()?.0;
     // SAFETY: hwnd 属于当前时钟。SetWindowRgn 成功后由系统接管区域句柄。
     unsafe {
@@ -394,6 +397,15 @@ fn clip_clock(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
             DeleteObject(region);
             return Err(err.into());
         }
+        // 分层（透明）窗口改可见区域后，WebView 不会重画新露出的那块区域，
+        // 合成器会继续用上一帧的图块，透明窗口上就留下一条色带。
+        // 强制整棵子窗口树立即重画，让新区域按当前内容重新合成。
+        RedrawWindow(
+            hwnd,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+        );
     }
     Ok(())
 }
@@ -1498,6 +1510,50 @@ pub fn run() {
                     }
                 }
             });
+
+            // 自检：设 TICKFLOW_SELFTEST=1 启动后，循环拖动数字大小并切换主题，
+            // 用来复现/回归"透明窗口上残留一条色带"这类合成层问题。
+            // 每轮结束恢复原外观，配置不会留下改动。
+            if std::env::var("TICKFLOW_SELFTEST").is_ok() {
+                let app2 = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(2500));
+                    let origin = app2.state::<AppState>().config.lock().unwrap().appearance.clone();
+                    let scales = [70u32, 100, 55, 100, 85, 60, 100];
+                    let looks = [
+                        ("square", "water", "white"),
+                        ("round", "confetti", "holo"),
+                        ("square", "confetti", "holo"),
+                        ("round", "water", "clear"),
+                    ];
+                    let mut i = 0usize;
+                    let mut cycle = 0usize;
+                    loop {
+                        // 1) 拖动数字大小：逐帧预览，松手提交
+                        let p = scales[i % scales.len()];
+                        i += 1;
+                        let _ = preview_scale_cmd(app2.clone(), p);
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                        if i % scales.len() == 0 {
+                            let mut ap = origin.clone();
+                            ap.clock_scale = p;
+                            let _ = set_appearance_cmd(app2.clone(), ap);
+                            // 2) 切换主题（数字字形 + 读秒动效 + 水色）
+                            let (style, effect, water) = looks[cycle % looks.len()];
+                            cycle += 1;
+                            let mut ap2 = origin.clone();
+                            ap2.digit_style = style.to_string();
+                            ap2.seconds_effect = effect.to_string();
+                            ap2.water_color = water.to_string();
+                            let _ = set_appearance_cmd(app2.clone(), ap2);
+                            std::thread::sleep(std::time::Duration::from_millis(400));
+                            // 3) 回到原外观，配置不留改动（先恢复再等待，尽量让配置停在原值上）
+                            let _ = set_appearance_cmd(app2.clone(), origin.clone());
+                            std::thread::sleep(std::time::Duration::from_millis(1400));
+                        }
+                    }
+                });
+            }
 
             // 托盘图标 + 菜单（设置… / 窗口置顶 / 锁定 / 退出应用）。
             build_tray(app, &cfg)?;

@@ -121,9 +121,16 @@ const TickFlow = (() => {
       const n = normalizeAppearance(next);
       const changed = n.fatness !== appearance.fatness || n.outlineColor !== appearance.outlineColor ||
                       n.digitStyle !== appearance.digitStyle;
+      // 纸堆和字形蒙版都是缓存下来的位图。换读秒动效或彩纸配色后，
+      // 旧缓存与当前内容不再对应，合成器可能把上一套外观的图块
+      // 留在透明窗口上（一条色带）。这里一并作废，下一帧重建。
+      const paperChanged = n.secondsEffect !== appearance.secondsEffect ||
+                           n.paperPalette !== appearance.paperPalette ||
+                           n.paperSize !== appearance.paperSize;
       appearance = n;
       deriveAppearance();
-      if (changed) lastText = '';
+      if (changed || paperChanged) lastText = '';
+      if (paperChanged) plan = null;
     }
     deriveAppearance();
 
@@ -235,6 +242,11 @@ const TickFlow = (() => {
         c.width = Math.max(1, Math.round(w * dpr));
         c.height = Math.max(1, Math.round(h * dpr));
       }
+      // 画布位图尺寸变了，旧的合成图块尺寸不再匹配；Chromium 仍可能复用它，
+      // 在分层透明窗口上留下上一帧的残影。撤掉 will-change 强制重新栅格化。
+      faceEl.style.willChange = 'auto';
+      void faceEl.offsetWidth;
+      faceEl.style.willChange = 'transform';
       lastText = '';   // 下一帧按新尺寸重算布局与离屏层
     }
 

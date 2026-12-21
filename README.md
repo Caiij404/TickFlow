@@ -87,6 +87,7 @@ cargo build --release --locked --bin TickFlow
 | 检查 | 运行方式 |
 | --- | --- |
 | 倒计时 | 用浏览器打开 [倒计时检查](scripts/check_countdown.html)，验证整分、暂停、风化、回沙和归零。计时状态的单元测试位于 [countdown.rs](src/countdown.rs)。 |
+| 透明窗口残留 | 设 `TICKFLOW_SELFTEST=1` 启动后，应用会自行循环缩放与切换主题（每轮结束恢复原外观）；再用 `powershell -ExecutionPolicy Bypass -File scripts\check_white_band.ps1` 抓取窗口逐帧检查，确认数字上方没有残留色带。 |
 | 字形与彩纸 | 在本地浏览器中分别打开 [字形检查](scripts/check_square.html) 和 [彩纸检查](scripts/check_confetti.html)。结果中 `failures` 为空数组表示通过。 |
 | 缩放与外观 | [实机检查脚本](scripts/check_appearance_cdp.py) 会从按下前采样到松手后，检查点击滑轨、按住滑块和拖动时是否出现尺寸跳变，并验证设置保存与重置。 |
 
