@@ -132,9 +132,7 @@ def kill_app(proc):
 
 
 def style_info(hwnd):
-    """记录窗口样式与 DWM 属性，供报告留档。
-    注意：Tauri 2.13 / tao 的无边框窗口会保留 WS_CAPTION 样式位但通过 DWM 关闭非客户区绘制，
-    因此"无标题栏/无边框/无按钮"以截图（像素级）为准，样式位仅作参考不作断言。"""
+    """记录时钟窗口的原生样式和 DWM 属性。"""
     style = user32.GetWindowLongW(hwnd, GWL_STYLE) & 0xFFFFFFFF
     exstyle = user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & 0xFFFFFFFF
     nc_policy = wt.DWORD()
@@ -239,8 +237,7 @@ def main():
     log(f"window hwnd = {hwnd}, rect = {rect}, size = {rect[2]-rect[0]}x{rect[3]-rect[1]}")
     si = style_info(hwnd)
     log(f"window style info = {json.dumps(si, ensure_ascii=False)}")
-    # Tauri/tao 的无边框窗口保留 WS_CAPTION 样式位、通过 WM_NCCALCSIZE 把客户区扩到整窗，
-    # 因此样式位仅留档；"无标题栏/无边框/无按钮/透明"以下面的像素级截图对比为准。
+    assert not si["WS_CAPTION_bit"], "时钟窗口不应保留原生标题栏"
     assert si["WS_EX_TOPMOST"], "按默认配置窗口应为置顶(WS_EX_TOPMOST)"
     assert not si["WS_THICKFRAME_bit"] and not si["WS_MINIMIZEBOX_bit"] and not si["WS_MAXIMIZEBOX_bit"], \
         "窗口不应带可调边框/最小化/最大化按钮样式位"

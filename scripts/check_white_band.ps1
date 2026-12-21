@@ -33,6 +33,9 @@ public class BandKit {
     [FieldOffset(0)] public MOUSEINPUT mi;
   }
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION u; }
+  [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr h, int index);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int X, int Y, int cx, int cy, uint flags);
@@ -100,6 +103,9 @@ function Get-ClockWindow {
 function Get-BandRows([string]$Path, [int]$MinRun = 100) {
   $img = [System.Drawing.Bitmap]::FromFile($Path)
   $rows = @()
+  # At 200% and high DPI even a legitimate horizontal stroke exceeds 100 px.
+  # A single glyph never covers a quarter of the native window.
+  $MinRun = [Math]::Max([int]$MinRun, [int]($img.Width / 4))
   for ($y = 0; $y -lt $img.Height; $y++) {
     $run = 0; $best = 0; $bestX0 = -1; $curX0 = -1; $bestCol = $null; $curCol = $null
     for ($x = 0; $x -lt $img.Width; $x++) {
@@ -180,7 +186,24 @@ function Sample([string]$phase, [int]$seconds) {
   while ((Get-Date) -lt $end) {
     $n++
     $p = Join-Path $Out ("$phase-{0:d3}.png" -f $n)
-    [BandKit]::Shot($h, $p) | Out-Null
+    # Non-client painting is intermittent. Reject the native caption even
+    # between repaints, when the captured pixels might look correct.
+    if (([BandKit]::GetWindowLongW($h, -16) -band 0x00CC0000) -ne 0) {
+      Write-Output "FRAME [$phase] unexpected native frame or system menu"
+      $hits++
+    }
+    # A missing caption style alone cannot guarantee a clean transparent top.
+    $visible = New-Object BandKit+RECT
+    $inset = [Math]::Round(48 * [BandKit]::GetDpiForWindow($h) / 96)
+    if ([BandKit]::GetWindowRgnBox($h, [ref]$visible) -le 1 -or $visible.Top -lt $inset) {
+      Write-Output "FRAME [$phase] native title area exposed"
+      $hits++
+    }
+    if (-not [BandKit]::Shot($h, $p)) {
+      Write-Output "CAPTURE [$phase] PrintWindow failed"
+      $hits++
+      continue
+    }
     $b = Get-BandRows $p $MinRun
     if ($b.Count -gt 0) {
       $hits++

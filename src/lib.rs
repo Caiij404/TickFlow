@@ -1,6 +1,8 @@
 //! TickFlow · Windows 透明桌面时钟
 
 mod countdown;
+#[cfg(windows)]
+mod frame;
 use countdown::Countdown;
 use std::fs;
 use std::path::PathBuf;
@@ -347,6 +349,16 @@ fn clock_size(percent: u32, dpi: f64) -> tauri::PhysicalSize<u32> {
     tauri::LogicalSize::new(400.0 * scale, 170.0 * scale.max(1.0)).to_physical(dpi)
 }
 
+// 即使无边框窗口在激活或打印时被系统绘制了标题区域，也不让该区域
+// 进入窗口裁剪区。额外高度由原生窗口承担，钟面和菜单不损失绘制空间。
+fn clock_inset(dpi: f64) -> i32 {
+    if cfg!(windows) {
+        (48.0 * dpi).round() as i32
+    } else {
+        0
+    }
+}
+
 // 原生窗口在启动时一次性留出 200% 的绘制空间。钟面框用窗口内逻辑坐标，
 // 配置仍保存钟面框的屏幕物理坐标，兼容旧版位置和不同 DPI。
 #[derive(Default, Clone, Copy, Serialize)]
@@ -382,8 +394,8 @@ impl ClockBox {
 #[cfg(windows)]
 fn clip_clock(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateRectRgn, DeleteObject, RedrawWindow, SetWindowRgn, RDW_ALLCHILDREN,
-        RDW_INVALIDATE, RDW_UPDATENOW,
+        CreateRectRgn, DeleteObject, RedrawWindow, SetWindowRgn, RDW_ALLCHILDREN, RDW_INVALIDATE,
+        RDW_UPDATENOW,
     };
     let hwnd = window.hwnd()?.0;
     // SAFETY: hwnd 属于当前时钟。SetWindowRgn 成功后由系统接管区域句柄。
@@ -456,7 +468,8 @@ impl ScaleAnchor {
         let mut r = self.bounds(percent);
         let frame = clock_size(200, self.dpi);
         r.x = r.x.clamp(0, frame.width as i32 - r.w);
-        r.y = r.y.clamp(0, frame.height as i32 - r.h);
+        let top = clock_inset(self.dpi);
+        r.y = r.y.clamp(top, top + frame.height as i32 - r.h);
         r
     }
 
@@ -520,10 +533,12 @@ fn prepare_clock(
     let frame = ScaleAnchor::capture(window, initial)?.bounds(200);
     let local = Rect {
         x: (target.x - frame.x).clamp(0, frame.w - initial.w),
-        y: (target.y - frame.y).clamp(0, frame.h - initial.h),
+        y: clock_inset(dpi) + (target.y - frame.y).clamp(0, frame.h - initial.h),
         ..initial
     };
-    window.set_size(clock_size(200, dpi))?;
+    let mut native = clock_size(200, dpi);
+    native.height += clock_inset(dpi) as u32;
+    window.set_size(native)?;
     window.set_position(PhysicalPosition::new(
         target.x - local.x,
         target.y - local.y,
@@ -548,7 +563,7 @@ fn preview_scale_cmd(app: AppHandle, percent: u32) -> tauri::Result<()> {
                 &window,
                 Rect {
                     x: 0,
-                    y: 0,
+                    y: clock_inset(anchor.dpi),
                     w: size.width as i32,
                     h: size.height as i32,
                 },
@@ -1454,6 +1469,8 @@ pub fn run() {
             let window = app
                 .get_webview_window(CLOCK_LABEL)
                 .expect("window `clock` is declared in tauri.conf.json");
+            #[cfg(windows)]
+            frame::install(&window)?;
             let target = resolve_initial_position(
                 &handle,
                 &window,
@@ -1514,12 +1531,18 @@ pub fn run() {
             // 自检：设 TICKFLOW_SELFTEST=1 启动后，循环拖动数字大小并切换主题，
             // 用来复现/回归"透明窗口上残留一条色带"这类合成层问题。
             // 每轮结束恢复原外观，配置不会留下改动。
-            if std::env::var("TICKFLOW_SELFTEST").is_ok() {
+            if std::env::var("TICKFLOW_SELFTEST").as_deref() == Ok("1") {
                 let app2 = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(2500));
-                    let origin = app2.state::<AppState>().config.lock().unwrap().appearance.clone();
-                    let scales = [70u32, 100, 55, 100, 85, 60, 100];
+                    let origin = app2
+                        .state::<AppState>()
+                        .config
+                        .lock()
+                        .unwrap()
+                        .appearance
+                        .clone();
+                    let scales = [70u32, 186, 50, 200, 184, 100, 199];
                     let looks = [
                         ("square", "water", "white"),
                         ("round", "confetti", "holo"),
@@ -1542,6 +1565,7 @@ pub fn run() {
                             let (style, effect, water) = looks[cycle % looks.len()];
                             cycle += 1;
                             let mut ap2 = origin.clone();
+                            ap2.clock_scale = if cycle % 2 == 0 { 186 } else { 200 };
                             ap2.digit_style = style.to_string();
                             ap2.seconds_effect = effect.to_string();
                             ap2.water_color = water.to_string();
