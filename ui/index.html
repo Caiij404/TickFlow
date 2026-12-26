@@ -116,7 +116,16 @@
       function placeFace(box, preview = false) {
         if (!preview) bounds = box;
         const scale = box.w / 400;
-        const top = box.y + (box.h - 170 * scale) / 2;
+        // 数字中心线高 68，最粗笔画加描边的半高约 47。贴顶时只留阴影，
+        // 离开上沿后连续恢复粒子的飞行空间。小于 100% 时还要扣掉菜单预留高度。
+        const halfHeight = 47 * scale;
+        const padding = box.h / 2 - halfHeight;
+        const gap = box.topGap ?? Infinity;
+        // 从小尺寸贴顶放大时，固定窗口的上沿可能超出工作区最多 85 个逻辑像素。
+        const lift = gap < 0
+          ? Math.max(-12, padding - 3 + gap)
+          : Math.max(0, padding - 3 - gap / 2);
+        const top = box.y + (box.h - 170 * scale) / 2 - lift;
         // 预览与提交保持同一变换，禁止在两次绘制之间退回原尺寸。
         const target = 'translate(' + box.x + 'px,' + top + 'px) scale(' + scale + ')';
         if (lastTransform === target) return;

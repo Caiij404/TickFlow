@@ -363,6 +363,9 @@ fn clock_inset(dpi: f64) -> i32 {
 // 配置仍保存钟面框的屏幕物理坐标，兼容旧版位置和不同 DPI。
 #[derive(Default, Clone, Copy, Serialize)]
 struct ClockBox {
+    // 钟面框到当前显示器工作区上沿的逻辑距离。与保存的窗口位置分开。
+    #[serde(rename = "topGap")]
+    top_gap: Option<f64>,
     x: f64,
     y: f64,
     w: f64,
@@ -370,8 +373,9 @@ struct ClockBox {
 }
 
 impl ClockBox {
-    fn from_rect(rect: Rect, dpi: f64) -> Self {
+    fn from_rect(rect: Rect, dpi: f64, gap: Option<i32>) -> Self {
         Self {
+            top_gap: gap.map(|px| px as f64 / dpi),
             x: rect.x as f64 / dpi,
             y: rect.y as f64 / dpi,
             w: rect.w as f64 / dpi,
@@ -464,6 +468,10 @@ impl ScaleAnchor {
         Ok(anchor)
     }
 
+    fn view(self, rect: Rect) -> ClockBox {
+        ClockBox::from_rect(rect, self.dpi, self.area.map(|area| rect.y - area.y))
+    }
+
     fn local_bounds(self, percent: u32) -> Rect {
         let mut r = self.bounds(percent);
         let frame = clock_size(200, self.dpi);
@@ -530,7 +538,8 @@ fn prepare_clock(
         w: size.width as i32,
         h: size.height as i32,
     };
-    let frame = ScaleAnchor::capture(window, initial)?.bounds(200);
+    let anchor = ScaleAnchor::capture(window, initial)?;
+    let frame = anchor.bounds(200);
     let local = Rect {
         x: (target.x - frame.x).clamp(0, frame.w - initial.w),
         y: clock_inset(dpi) + (target.y - frame.y).clamp(0, frame.h - initial.h),
@@ -544,7 +553,11 @@ fn prepare_clock(
         target.y - local.y,
     ))?;
     clip_clock(window, local)?;
-    Ok(ClockBox::from_rect(local, dpi))
+    Ok(ClockBox::from_rect(
+        local,
+        dpi,
+        anchor.area.map(|area| target.y - area.y),
+    ))
 }
 
 #[tauri::command]
@@ -573,7 +586,7 @@ fn preview_scale_cmd(app: AppHandle, percent: u32) -> tauri::Result<()> {
         }
     };
     let target = anchor.local_bounds(percent.clamp(50, 200));
-    window.emit("scale-preview", ClockBox::from_rect(target, anchor.dpi))
+    window.emit("scale-preview", anchor.view(target))
 }
 
 fn resize_clock(app: &AppHandle, percent: u32) -> tauri::Result<Position> {
@@ -588,7 +601,7 @@ fn resize_clock(app: &AppHandle, percent: u32) -> tauri::Result<Position> {
     };
     let pos = window.outer_position()?;
     let rect = anchor.local_bounds(percent);
-    let view = ClockBox::from_rect(rect, anchor.dpi);
+    let view = anchor.view(rect);
     clip_clock(&window, rect)?;
     *state.clock_box.lock().unwrap() = view;
     window.emit("scale-commit", view)?;
@@ -1520,6 +1533,23 @@ pub fn run() {
                         x: pos.x + offset.x,
                         y: pos.y + offset.y,
                     };
+                    // 移动只改变画布的对齐方式，保持裁剪区、拖动坐标和菜单锚点稳定。
+                    let top_gap = clock
+                        .current_monitor()
+                        .ok()
+                        .flatten()
+                        .map(|m| (p.y - m.work_area().position.y) as f64 / dpi);
+                    let (previous, view) = {
+                        let mut view = state.clock_box.lock().unwrap();
+                        let previous = view.top_gap;
+                        view.top_gap = top_gap;
+                        (previous, *view)
+                    };
+                    // 最大钟面高 340，离开上沿半个钟面后始终居中。
+                    let near = |gap: Option<f64>| gap.is_some_and(|y| y < 170.0);
+                    if previous != top_gap && (near(previous) || near(top_gap)) {
+                        let _ = clock.emit("scale-commit", view);
+                    }
                     let mut guard = state.config.lock().unwrap();
                     if guard.position != Some(p) {
                         guard.position = Some(p);
