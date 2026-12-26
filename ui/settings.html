@@ -118,11 +118,14 @@
     #timerTransport { height:42px; display:flex; gap:16px; align-items:center; }
     #timerStatus { margin-right:auto; font-size:13px; color:#e8d3ad; font-variant-numeric:tabular-nums; }
     #viewTimer .row { height:36px; gap:14px; }
-    #durationValue { width:67px; font:600 14px "Segoe UI","Microsoft YaHei UI",sans-serif; }
-    #presets { display:flex; gap:8px; margin:6px 0 14px; }
-    #presets button { flex:1; border:1px solid var(--line); border-radius:8px; background:var(--panel); padding:6px 0; font-size:13px; }
-    #presets button[aria-pressed=true] { border-color:var(--accent); background:#183033; color:var(--accent); }
-    #presets button:hover { border-color:var(--accent); }
+    .minute-field { display:flex; align-items:center; gap:7px; border:1px solid var(--line);
+      border-radius:8px; background:var(--panel); padding:0 11px; color:var(--muted); cursor:text; }
+    .minute-field:focus-within { border-color:var(--accent); }
+    #durationValue { width:36px; height:32px; padding:0; border:0; outline:none;
+      background:none; cursor:text; color:var(--accent); text-align:center; font:600 16px Consolas,monospace; }
+    #durationHelp { margin:4px 0 14px 90px; color:var(--muted); font-size:12px; }
+    #viewTimer:has([aria-invalid=true]) .minute-field { border-color:var(--danger); }
+    #viewTimer:has([aria-invalid=true]) #durationHelp { color:var(--danger); }
     .timer-actions { display:flex; gap:12px; margin:0 0 16px; }
     .timer-actions button { border-radius:9px; padding:10px 18px; font-weight:600; background:#242b36; }
     #timerToggle { flex:1; color:#10272a; background:var(--accent); }
@@ -197,12 +200,13 @@
     <div class="row">
       <label for="durationRange" id="durationLabel">倒计时时长</label>
       <input id="durationRange" type="range" min="1" max="60" step="1" value="25">
-      <output id="durationValue" for="durationRange"></output>
+      <div class="minute-field">
+        <input id="durationValue" type="text" inputmode="numeric" autocomplete="off"
+          aria-labelledby="durationLabel durationUnit" aria-describedby="durationHelp">
+        <span id="durationUnit">分钟</span>
+      </div>
     </div>
-    <div id="presets" role="group" aria-label="常用时长">
-      <button>1 分钟</button><button>5 分钟</button><button>15 分钟</button>
-      <button>25 分钟</button><button>45 分钟</button><button>60 分钟</button>
-    </div>
+    <p id="durationHelp">输入 1–60 的整数，自动记住上次设置。</p>
     <div class="timer-actions">
       <button id="timerToggle">开始倒计时</button>
       <button id="timerCancel" hidden>取消倒计时</button>
@@ -280,14 +284,15 @@
       let windStart = null;
       const countdown = TickSand.timer();
       let minutes = 25, draftMinutes = null, demoTimer = null, presetStart = 0;
+      const minuteInput = $('durationValue');
+      let minuteDelay = 0;
       let savingMinutes = Promise.resolve();
       const inTimer = () => !$('viewTimer').hidden;
       function renderDuration(value) {
         $('durationRange').value = value;
         $('durationRange').style.setProperty('--fill', (value-1)/59*100+'%');
-        $('durationValue').value = value + ' 分钟';
+        if (document.activeElement !== minuteInput) minuteInput.value = value;
         $('durationRange').setAttribute('aria-valuetext', value+' 分钟');
-        for (const b of $('presets').children) b.setAttribute('aria-pressed',parseInt(b.textContent)===value);
       }
       function setMinutes(value) {
         draftMinutes = value;
@@ -313,9 +318,33 @@
         renderDuration(draftMinutes);
       };
       $('durationRange').onchange = e => setMinutes(e.target.valueAsNumber);
-      for (const b of $('presets').children) b.onclick=()=>setMinutes(parseInt(b.textContent));
+      function commitMinutes() {
+        clearTimeout(minuteDelay);
+        if (minuteDelay && draftMinutes !== null) setMinutes(draftMinutes);
+        minuteDelay = 0;
+      }
+      minuteInput.parentElement.onclick = () => minuteInput.focus();
+      minuteInput.onfocus = () => minuteInput.select();
+      minuteInput.oninput = () => {
+        clearTimeout(minuteDelay);
+        minuteDelay = 0;
+        const valid = /^([1-9]|[1-5][0-9]|60)$/.test(minuteInput.value);
+        minuteInput.setAttribute('aria-invalid', String(!valid));
+        draftMinutes = valid ? Number(minuteInput.value) : null;
+        renderDuration(draftMinutes ?? minutes);
+        if (valid) minuteDelay = setTimeout(commitMinutes, 300);
+      };
+      minuteInput.onblur = () => {
+        commitMinutes();
+        minuteInput.removeAttribute('aria-invalid');
+        minuteInput.value = draftMinutes ?? minutes;
+      };
+      minuteInput.onkeydown = e => {
+        if (e.key === 'Enter') minuteInput.blur();
+      };
       async function controlTimer(cancel) {
         demoTimer=null;
+        commitMinutes();
         await savingMinutes;
         try { await invoke('countdown_cmd',{cancel}); }
         catch (err) { status('倒计时操作失败',true); }
@@ -836,6 +865,7 @@
 
       // 窗口失焦：取消正在进行的录制（避免快捷键一直处于暂停状态）
       window.addEventListener('blur', () => {
+        commitMinutes();
         if (recording !== null) { cancelRecording(); }
       });
       // 页面卸载兜底：恢复全局快捷键注册
