@@ -177,6 +177,7 @@ pub struct Appearance {
     pub paper_size: u32,
     pub paper_drift: u32,
     pub paper_overflow: bool,
+    pub water_overflow: bool,
     /// 波速百分档，50 对应原速，不改变秒数。
     pub wave_speed: u32,
     /// 胖度 0–100：0 = 原字形，100 = 在字形外再加粗约 4.5 逻辑像素。
@@ -199,6 +200,7 @@ impl Default for Appearance {
             paper_size: 50,
             paper_drift: 55,
             paper_overflow: true,
+            water_overflow: true,
             wave_speed: 50,
             fatness: 25,
             outline_color: "black".into(),

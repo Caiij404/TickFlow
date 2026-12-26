@@ -68,7 +68,7 @@
     .row { height:54px; gap:18px; }
     #viewEffects .row { height:46px; }
     .row label { width:76px; }
-    #viewEffects:has(#paperOverflow) .row { height:37px; }
+    #viewEffects .row { height:37px; }
     #paperSwatches .swatch { padding:6px 0 5px; gap:4px; }
     .row label:has(+ .switch) { width:auto; cursor:pointer; }
     output { font:14px Consolas,monospace; color:var(--accent); text-align:right; width:47px; }
@@ -281,7 +281,7 @@
       let scaleDraft = null, scaleFrame = 0, scaleTimer = 0;
       let previewSecond = null;
       let activeEffect = null;
-      let windStart = null;
+      let endingStart = null;
       const countdown = TickSand.timer();
       let minutes = 25, draftMinutes = null, demoTimer = null, presetStart = 0;
       const minuteInput = $('durationValue');
@@ -385,15 +385,15 @@
         text('timerStatus',message);
         previewClock.drawCountdown(frame);
       }
-      function stopWindPreview() {
-        windStart = null;
-        $('windPreview').textContent = '预览阵风';
+      function stopEndingPreview() {
+        endingStart = null;
+        $('windPreview').textContent = state.appearance.secondsEffect === 'water' ? '预览退潮' : '预览阵风';
         $('resume').disabled = previewSecond === null;
         $('resume').textContent = previewSecond === null ? '跟随时间' : '回到实时';
       }
       $('windPreview').onclick = () => {
-        if (windStart) return stopWindPreview();
-        windStart = { at: performance.now(), minute: Math.floor(Date.now()/60000) };
+        if (endingStart) return stopEndingPreview();
+        endingStart = { at: performance.now(), minute: Math.floor(Date.now()/60000) };
         $('windPreview').textContent = '停止预览';
         $('resume').disabled = false;
         $('resume').textContent = '回到实时';
@@ -401,7 +401,7 @@
       const nav = document.querySelectorAll('nav button');
       for (const tab of nav) {
         tab.onclick = () => {
-          stopWindPreview();
+          stopEndingPreview();
           if (recording !== null) cancelRecording();
           for (const b of nav) {
             const selected = b === tab;
@@ -422,14 +422,14 @@
         $('backdrop').setAttribute('aria-pressed', night);
       };
       $('scrub').oninput = () => {
-        stopWindPreview();
+        stopEndingPreview();
         previewSecond = $('scrub').valueAsNumber;
         $('resume').disabled = false;
         $('resume').textContent = '回到实时';
       };
       $('resume').onclick = () => {
         previewSecond = null;
-        stopWindPreview();
+        stopEndingPreview();
       };
 
       let lastFrame = -Infinity;
@@ -439,13 +439,13 @@
         lastFrame = ms;
         if (inTimer()) return previewCountdown(ms);
         // 独立的预览时间跨过整分，既不改变系统时间，也不影响桌面上的实例。
-        if (windStart && ms-windStart.at >= 8000) stopWindPreview();
-        const now = windStart ? new Date(windStart.minute*60000+55000+ms-windStart.at) : new Date();
-        const seconds = !windStart && previewSecond !== null
+        if (endingStart && ms-endingStart.at >= 8000) stopEndingPreview();
+        const now = endingStart ? new Date(endingStart.minute*60000+55000+ms-endingStart.at) : new Date();
+        const seconds = !endingStart && previewSecond !== null
           ? previewSecond : now.getSeconds() + now.getMilliseconds()/1000;
         previewClock.draw(now, seconds);
         $('second').textContent = String(Math.floor(seconds)).padStart(2, '0') + ' s';
-        if (windStart || previewSecond === null) $('scrub').value = seconds;
+        if (endingStart || previewSecond === null) $('scrub').value = seconds;
         $('scrub').style.setProperty('--fill', seconds / 60 * 100 + '%');
       }
 
@@ -530,8 +530,8 @@
         previewClock.applyAppearance(a);
         const mode = effects[a.secondsEffect];
         if (activeEffect !== mode) {
-          stopWindPreview();
-          $('windPreview').hidden = a.secondsEffect !== 'confetti';
+          stopEndingPreview();
+          $('windPreview').hidden = false;
           activeEffect = mode;
           for (const b of $('themes').children) b.setAttribute('aria-pressed', b.dataset.effect === a.secondsEffect);
           $('modeDescription').textContent = mode.description;

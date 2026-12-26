@@ -28,7 +28,7 @@ const TickFlow = (() => {
     gold: { name: '香槟金', colors: ['#f3ae43','#ffcf6f','#fff2c2','#d78c32','#ffdf97','#fff8e4'] }
   };
   const DEFAULT_APPEARANCE = {
-    clockScale: 100, paperPalette: 'fiesta', paperSize: 50, paperDrift: 55, paperOverflow: true,
+    clockScale: 100, paperPalette: 'fiesta', paperSize: 50, paperDrift: 55, paperOverflow: true, waterOverflow: true,
     digitStyle: 'square', secondsEffect: 'water', waveSpeed: 50, fatness: 25, outlineColor: 'black', waterColor: 'white', waveStrength: 40
   };
 
@@ -45,6 +45,7 @@ const TickFlow = (() => {
       paperPalette: Object.hasOwn(PALETTES, src.paperPalette) ? src.paperPalette : DEFAULT_APPEARANCE.paperPalette,
       paperSize: clampPct(src.paperSize, DEFAULT_APPEARANCE.paperSize),
       paperDrift: clampPct(src.paperDrift, DEFAULT_APPEARANCE.paperDrift),
+      waterOverflow: typeof src.waterOverflow === 'boolean' ? src.waterOverflow : DEFAULT_APPEARANCE.waterOverflow,
       paperOverflow: typeof src.paperOverflow === 'boolean' ? src.paperOverflow : DEFAULT_APPEARANCE.paperOverflow,
       waveSpeed: clampPct(src.waveSpeed, 50),
       fatness: clampPct(src.fatness, DEFAULT_APPEARANCE.fatness),
@@ -66,11 +67,12 @@ const TickFlow = (() => {
       ]
     },
     water: {
-      name: '潮汐注水', description: '水位随秒数上升，每分钟从头开始。',
+      name: '潮汐注水', description: '前 56 秒涨潮，最后 4 秒拍岸退潮。',
       controls: [
         { key: 'waterColor', label: '水色', choices: WATER_COLORS, id: 'waterSwatches' },
         { key: 'waveStrength', label: '波浪强度', id: 'waveRange' },
-        { key: 'waveSpeed', label: '流动速度', id: 'speedRange', format: v => (0.5 + v / 100).toFixed(2) + '×' }
+        { key: 'waveSpeed', label: '流动速度', id: 'speedRange', format: v => (0.5 + v / 100).toFixed(2) + '×' },
+        { key: 'waterOverflow', label: '水花溢出数字轮廓', id: 'waterOverflow', toggle: true }
       ]
     }
   };
@@ -205,7 +207,7 @@ const TickFlow = (() => {
         path.moveTo(cx, y);
         path.lineTo(cx, y + 0.01);
       }
-      geo = { innerTop: cy - 34 - width / 2, innerBottom: cy + 34 + width / 2 };
+      geo = { digits: centers.filter(x => x !== cx), innerTop: cy - 34 - width / 2, innerBottom: cy + 34 + width / 2 };
 
       // 用同一条路径画水腔和外沿，交叉处只保留最外侧的轮廓。
       function strokeLayer(ctx, size, color, shadow) {
@@ -252,13 +254,15 @@ const TickFlow = (() => {
 
     // 长涌浪推着短浪向右走。波峰处压缩水平间距，前沿陡、后沿缓；
     // 反向回流与下一道浪相遇时，白沫沿着浪肩散开。
-    function buildSurf(level, amp, t, drift, swell) {
+    function buildSurf(level, amp, t, drift, swell, sec, energy) {
       const front = new Path2D(), back = new Path2D(), foam = new Path2D();
-      if (!amp) {
+      if (!amp && sec < 56) {
         front.moveTo(-20, level);
         front.lineTo(cssW + 20, level);
         return { front, back, foam };
       }
+      let crestY = level;
+      const frothBand = sec >= 56 ? new Path2D() : null;
       const strength = amp / 11;
       for (let u = -20; u <= cssW + 20; u += 1) {
         const swellAngle = u * 0.043 - swell;
@@ -269,18 +273,36 @@ const TickFlow = (() => {
         const x = u - Math.sqrt(strength) * (3.4 + 4.2 * push) * run;
         const lift = 0.32 * Math.cos(swellAngle) + (0.35 + 0.20 * push) * crest
                    + 0.17 * run * (1 + crest) + 0.10 * Math.sin(u * 0.166 + 2.1 * t);
-        const y = level - amp * lift;
+        const base = sec < 56 ? level : geo.innerTop + (geo.innerBottom-geo.innerTop)*retreat(u,sec,energy);
+        const y = base - amp * lift;
+        crestY = Math.min(crestY, y);
         front.lineTo(x, y);
-        back.lineTo(u, level - amp * (0.16 + 0.43 * Math.sin(0.076 * u + 1.83 * t)
+        back.lineTo(u, base - amp * (0.16 + 0.43 * Math.sin(0.076 * u + 1.83 * t)
                        + 0.21 * Math.cos(swellAngle + 0.8)));
         // 用随波移动的细碎反光勾出浪头，避免每帧随机闪烁。
         const froth = (crest + 1) * 0.5 * push;
         const ripple = Math.sin(9 * angle + 0.7 * t) * Math.sin(4 * angle - t);
         const width = amp * froth * froth * (0.44 + 0.23 * ripple);
+        if (frothBand && u % 2 === 0) {
+          const age = sec - impact(u);
+          const reflectedAge = sec - returnTime(u);
+          const churn = ease(age/0.22)*ease((1.05-age)/0.68) + 0.74*Math.exp(-((reflectedAge/0.41)**2));
+          // 白沫附着在水面，随回流向左平移、拉长、破碎。
+          const q = 0.43*u + 27*reflectedAge;
+          const r = Math.min(1,churn)*amp*(0.34 + 0.17*Math.sin(q) + 0.12*Math.cos(2.74*q));
+          if (r > 0.18) {
+            frothBand.moveTo(x+r, y+0.57*r);
+            frothBand.arc(x, y+0.57*r, r, 0, TAU);
+            const bubble = r*0.32;
+            const by = y + r*(2.5 + Math.sin(q*2));
+            frothBand.moveTo(x+bubble,by);
+            frothBand.arc(x,by,bubble,0,TAU);
+          }
+        }
         if (width > 0.16) foam.lineTo(x, y + width);
         else foam.moveTo(x, y);
       }
-      return { front, back, foam };
+      return { front, back, foam, crestY, frothBand };
     }
 
     // 浪尖的水珠沿抛物线落回水面。用波峰编号和时间定位，掉帧时无需追赶粒子。
@@ -381,6 +403,276 @@ const TickFlow = (() => {
 
     }
 
+    // 浪先向右拍岸，撞碎的白水再向左涌回。所有阶段由秒数定位，拖动预览也能重现。
+    const impact = x => 56.66 + (x - 72) * 0.0051;
+    function ease(v) {
+      const u = clamp01(v);
+      return u * u * (3 - 2 * u);
+    }
+
+    const returnTime = x => 58.32 + (332 - x) * 0.0031;
+    const drainTime = x => 58.04 + (332 - x)*0.00088;
+
+    function retreat(x, sec, energy) {
+      const age = sec - impact(x);
+      // 浪前的水先被抽进浪背，浪唇落水后水体冲高、再落下。
+      const trough = ease((sec-56)/0.74) * ease((age + 0.85) / 0.6) * (1 - ease((age + 0.04) / 0.26));
+      const wash = ease((age + 0.18) / 0.38) * (1 - ease((age - 0.33) / 0.65));
+      const back = sec - returnTime(x);
+      const lag = energy * (0.1 * Math.sin(x * 0.092) + 0.036 * Math.cos(x * 0.22));
+      const drain = ease((sec - drainTime(x) - lag) / 1.52);
+      // 回头浪把正在退下的水重新推高，后沿比前沿平缓。
+      const reflected = Math.exp(-((back / (back < 0 ? 0.14 : 0.28)) ** 2));
+      const drawdown = 0.31 * trough + 0.19 * ease((age - 0.12) / 0.5) + 0.055 * wash;
+      return drain + (1-drain) * energy * (drawdown - 0.4 * reflected);
+    }
+
+    // 喷溅位置来自字形，窄笔画的水束更集中。喷溅方向、液滴大小每次预览保持一致。
+    function shorePoints() {
+      if (geo.shore) return geo.shore;
+      const { width, height } = maskEl;
+      const data = mctx.getImageData(0, 0, width, height).data;
+      const inside = (x, y) => data[4 * (Math.floor(y*dpr)*width + Math.floor(x*dpr)) + 3] > 128;
+      const waves = [], beads = [];
+      let seed = 729;
+      function random() {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+      for (const center of geo.digits) {
+        let left = center, right = center;
+        for (let x = center - 30; x <= center + 30; x++) {
+          if (inside(x, geo.innerTop + 6)) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+          }
+        }
+        const x = (left + right) / 2;
+        const jets = [];
+        // 每一束水先共用出射方向，随后按质量和初速度分散成大小水滴。
+        const main = waves.length % 2 === 1;
+        for (let i = 0; i < (main ? 17 : 8); i++) {
+          const angle = -1.15 + 2.32 * random();
+          const delay = 0.035 + random()*0.19;
+          const speed = (main ? 135 : 99) + random()*54;
+          for (let j = 0; j < 8; j++) {
+            const a = angle + (random()-0.5)*0.36;
+            const v = speed * (0.62 + 0.37*random());
+            jets.push({offset: (i%3 - 1)*6 + 5*random(), delay: delay + random()*0.06, vx: 24 + Math.sin(a)*v, vy: Math.cos(a)*v,
+              r: j === 0 ? 1.4 + random()*0.95 : 0.42 + 1.16*random()**2});
+          }
+        }
+        // 回流撞上迎面的水体时卷起较低、向左倾斜的一层碎浪。
+        for (let i = 0; i < 52; i++) {
+          jets.push({back: true, offset: 16*random()-8, delay: random()*0.17,
+            vx: -48-98*random(), vy: 34+56*random(), r: 0.4+1.08*random()});
+        }
+        waves.push({x, span: 0.62 + 0.41 * clamp01((right-left)/44), jets});
+      }
+      for (let y = geo.innerTop + 5; y < geo.innerBottom - 4; y += 4 + random()*5) {
+        for (let x = 24; x < cssW - 24; x++) {
+          if (inside(x,y) && (!inside(x-1,y) || !inside(x+1,y)) && random() < 0.52) {
+            beads.push({x: x + (inside(x+1,y) ? 1 : -1), y, r: 0.6 + random()*0.95,
+              delay: random()*0.26});
+          }
+        }
+      }
+      return geo.shore = {waves, beads};
+    }
+
+    function drop(ctx, x, y, r, dx, dy, color, alpha) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * (1 + Math.hypot(dx,dy)/180), r, Math.atan2(dy,dx), 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#efffff';
+      ctx.beginPath();
+      ctx.arc(x-r*0.24, y-r*0.35, r*0.45, 0, TAU);
+      ctx.fill();
+    }
+
+    // 将浪背、前探的浪唇和向内凹的浪管画在同一条曲线上，允许一个 x 对应多段水面。
+    function curlAt(age, start, end, energy) {
+      const rise = ease((age + 0.98)/0.67);
+      const roll = ease((age + 0.72)/0.48);
+      const fall = clamp01((age + 0.32)/0.32) ** 2;
+      const foam = 1 - ease(age/0.27);
+      const x = start + (end-start)*ease((age+1)/1.19);
+      const y = geo.innerTop + energy*(17 + 5*roll - 16*ease((age+0.02)/0.26));
+      const h = (appearance.waterOverflow ? 48 : 24)*energy*rise*foam;
+      const span = 1.25 + 0.62*rise;
+      const lip = 9 + 6*roll + 5*fall;
+      const tip = -h * (0.55 - 0.66*fall);
+      return {x,y,h,span,rise,roll,lip,tip,foam};
+    }
+
+    function drawCurl(ctx, age, start, end, energy, color) {
+      if (age <= -0.98 || age >= 0.27) return;
+      const {x,y,h,span,rise,roll,lip,tip,foam} = curlAt(age,start,end,energy);
+      if (h < 0.2) return;
+      const barrel = 8 - 14*roll;
+      ctx.save();
+      // 从浪尖甩出的碎沫继承离开那一刻的前进速度，在浪唇砸下前掠过空腔。
+      for (let i = 0; i < 76; i++) {
+        const birth = -0.61 + i*0.008;
+        const dt = age-birth;
+        if (dt <= 0 || dt > 0.32) continue;
+        const src = curlAt(birth,start,end,energy);
+        const side = Math.sin(78*i);
+        const vx = (end-start) * (0.9 + 0.45*side);
+        const vy = -28 - 40*Math.sin(i*17) + 58*ease((birth+0.34)/0.28);
+        const px = src.x + src.span*(src.lip-5+3*side) + vx*dt;
+        const py = src.y - src.h*(0.85+0.13*Math.cos(i*7)) + vy*dt + 226*dt*dt;
+        const alpha = rise*ease((0.32-dt)/0.17)*ease(py/7)*foam;
+        drop(ctx,px,py,0.36+0.62*Math.cos(i*37)**2,vx,vy+452*dt,'#eaffff',alpha);
+      }
+      ctx.translate(x,y);
+      ctx.scale(span,1);
+      ctx.globalAlpha = rise * foam;
+      const tail = 14 + (x-start)/span;
+      const sheet = new Path2D();
+      sheet.moveTo(-tail, 2);
+      sheet.bezierCurveTo(-tail*0.5, -h*0.08, -tail*0.35, -h, 0, -h);
+      sheet.bezierCurveTo(lip*0.66, -h, lip+2, -h*0.8, lip, tip);
+      sheet.quadraticCurveTo(lip-1, tip+3, lip-4, tip);
+      sheet.bezierCurveTo(lip-8, -h*0.86, barrel, -h*0.74, barrel, -h*0.43);
+      sheet.bezierCurveTo(barrel, -h*0.1, 10, 2, 31, 4);
+      const body = new Path2D(sheet);
+      body.bezierCurveTo(14, 11, -tail*0.48, 13, -tail, 2);
+      body.closePath();
+      const water = ctx.createLinearGradient(0, -h, 0, 10);
+      water.addColorStop(0, '#f1ffff');
+      water.addColorStop(0.19, color);
+      water.addColorStop(0.49, color + 'e6');
+      water.addColorStop(1, color + '00');
+      ctx.fillStyle = water;
+      ctx.fill(body);
+      ctx.save();
+      ctx.clip(body);
+      // 浪管背光，细长反光随水流爬上浪背，绕着空腔翻过去。
+      const shade = ctx.createLinearGradient(0,-h,0,3);
+      shade.addColorStop(0,'#06599669');
+      shade.addColorStop(1,'#026ba300');
+      ctx.strokeStyle = shade;
+      ctx.lineWidth = 5;
+      ctx.stroke(sheet);
+      for (let i = 0; i < 5; i++) {
+        const s = (rise*1.8 + age*1.4 + i*0.2 + 2) % 1;
+        ctx.strokeStyle = 'rgba(240,255,255,' + (0.34*Math.sin(Math.PI*s)) + ')';
+        ctx.lineWidth = 0.4 + s;
+        ctx.beginPath();
+        ctx.moveTo(-tail*(0.7-0.36*s), 4);
+        ctx.bezierCurveTo(-13+8*s, -h*0.28, -21+10*s, -h*(0.94-0.3*s), 6, -h*(0.92-0.26*s));
+        ctx.stroke();
+      }
+      ctx.restore();
+      const rim = ctx.createLinearGradient(0,-h,0,2);
+      rim.addColorStop(0,'#ffffff');
+      rim.addColorStop(0.65,'#f4ffffa2');
+      rim.addColorStop(1,'#efffff00');
+      ctx.strokeStyle = rim;
+      ctx.lineWidth = 1.45;
+      ctx.lineJoin = 'round';
+      ctx.stroke(sheet);
+
+      // 白沫沿浪唇的三次曲线加速下落，在接触水面时散开。
+      ctx.fillStyle = '#f4ffff';
+      ctx.beginPath();
+      for (let i = 0; i < 42; i++) {
+        const u = (i/42 + 2 + age*1.65) % 1, v = 1-u;
+        const px = 3*v*v*u*lip*0.66 + 3*v*u*u*(lip+2) + u*u*u*lip;
+        const py = -h*(v*v*v + 3*v*v*u + 2.4*v*u*u) + u*u*u*tip;
+        const r = (0.85 + 1.65*Math.sin(i*41)**2)*Math.sin(u*Math.PI)*roll;
+        const fx = px+2.6*Math.sin(i*7), fy = py+2.5*Math.cos(i*3);
+        ctx.moveTo(fx+r,fy);
+        ctx.arc(fx,fy,r,0,TAU);
+      }
+      ctx.fill();
+      // 卷起的薄膜破裂成贴着浪背前进的泡沫，末端随风拉散。
+      for (let i = 0; i < 48; i++) {
+        const u = (i/48 + age*0.73 + 1) % 1, v = 1-u;
+        const px = -tail*(v*v*v + 1.5*v*v*u + 1.05*v*u*u);
+        const py = 2*v*v*v - h*(0.24*v*v*u + 3*v*u*u + u*u*u);
+        ctx.globalAlpha = rise*foam*u*u*0.87;
+        ctx.beginPath();
+        ctx.arc(px,py+Math.sin(i*8)*2.5,0.48+0.83*Math.sin(i*13)**2,0,TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawBreakers(ctx, sec, energy, color) {
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const { waves } = shorePoints();
+      const height = geo.innerBottom - geo.innerTop;
+      // 两道涌浪分别在小时和分钟的末位翻下，落水点与下方水体的起伏共用时间轴。
+      for (const i of [1,3]) {
+        const end = waves[i].x;
+        drawCurl(ctx, sec-impact(end), waves[i-1].x-(i===1 ? 24 : 49), end-17, i===1 ? energy*0.92 : energy, color);
+      }
+      for (const wave of waves) {
+        const hit = impact(wave.x), back = returnTime(wave.x);
+        if (sec < hit || sec > back+0.78) continue;
+        for (const j of wave.jets) {
+          const birth = (j.back ? back : hit) + j.delay;
+          const dt = sec - birth;
+          if (dt <= 0 || dt > (j.back ? 0.58 : 1.23)) continue;
+          // 抛射点随撞岸的水舌一起上冲。小液滴失速更快，大水珠沿较长的弧线落回。
+          const root = wave.x + wave.span*(j.offset + (j.back ? 8-92*j.delay : 75*j.delay-9));
+          const base = geo.innerTop + (j.back
+            ? height * Math.max(0,retreat(root,birth,energy))
+            : 15*energy*(1-ease((j.delay+0.04)/0.28)));
+          const vx = (wave.x > 300 && !j.back ? j.vx * 0.8 - 48 : j.vx) * energy;
+          const vy = j.vy * Math.sqrt(energy);
+          const drag = 1.45 / j.r;
+          const speed = Math.exp(-drag * dt);
+          const x = root + vx * (1-speed) / drag;
+          const y = base - vy*dt + 212*dt*dt;
+          const level = geo.innerTop + height*retreat(x,sec,energy);
+          const alpha = ease((Math.max(geo.innerTop,level)+5-y)/9)
+                      * ease(((j.back ? 0.56 : 0.53+j.r*0.34)-dt)/0.21)
+                      * ease(y/7) * ease(Math.min(x,cssW-x)/9) * ease((60-sec)/0.28);
+          if (alpha <= 0) continue;
+          // 起飞初段水膜仍连着浪尖，拉细、断开之后才成为独立水滴。
+          if (dt < 0.22 && j.r > 1.1 && y < base) {
+            const width = (j.back ? 2 : 5.3)*energy*(1-dt/0.22);
+            ctx.globalAlpha = alpha*0.8;
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(root-width, base);
+            ctx.quadraticCurveTo(root+vx*dt*0.46, base-vy*dt*0.57, x, y);
+            ctx.quadraticCurveTo(root+vx*dt*0.46+width, base-vy*dt*0.53, root+width, base);
+            ctx.fill();
+          }
+          drop(ctx,x,y,j.r*energy,vx*speed,424*dt-vy,color,alpha);
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawBeads(sec, energy, color) {
+      const h = geo.innerBottom-geo.innerTop;
+      wctx.save();
+      for (const b of shorePoints().beads) {
+        const age = sec - drainTime(b.x);
+        if (age <= 0) continue;
+        const u = clamp01(((b.y-geo.innerTop)/h - 0.19*energy)/(1-0.19*energy));
+        // smoothstep 的反函数给出水面经过这一点的时间，挂壁后才开始加速。
+        const dt = age - 1.52 * (0.5 - Math.sin(Math.asin(1-2*u)/3));
+        if (dt < 0 || dt > 0.82) continue;
+        const slide = Math.max(0,dt-b.delay);
+        const y = b.y + 95*slide*slide;
+        const gap = geo.innerTop + h*retreat(b.x,sec,energy) - y;
+        const alpha = ease(gap/4)*ease((0.82-dt)/0.32)*ease((60-sec)/0.26);
+        if (alpha > 0) drop(wctx,b.x,y,b.r*energy,0,190*slide,color,alpha);
+      }
+      wctx.restore();
+    }
+
+    const waveEnergy = () => 0.71 + 0.37 * waveAmp / 11;
+    const sprayColor = () => WATER_COLORS[appearance.waterColor].css || (appearance.waterColor === 'holo' ? '#9dbfff' : '#6ce0ef');
     let previousTime = null, phase = 0;
     function drawWater(p, ms) {
       // 只积分波速，水位使用真实秒数。拖动波速时不跳相位。
@@ -393,15 +685,25 @@ const TickFlow = (() => {
       const drift = 2.16 * t + 0.63 * tide + 0.22 * Math.sin(t * 0.43);
       const swell = 1.38 * t + 0.43 * Math.sin(t * 0.71);
       const height = geo.innerBottom - geo.innerTop;
-      const level = geo.innerBottom - p * height;
+      const sec = p * 60;
+      const ebb = sec >= 56;
+      const energy = waveEnergy();
+      const fill = Math.min(1, sec / 56);
+      const level = ebb ? geo.innerTop + height*retreat(cssW/2,sec,energy) : geo.innerBottom - fill * height;
       // 接近空瓶、满瓶时逐渐收浪，让水位在整分钟边界准确归零。
       const envelope = 0.83 + 0.13 * Math.cos(t * 1.03 - 0.5) + 0.04 * Math.sin(0.37 * t);
-      const amp = Math.min(waveAmp * envelope, height * Math.min(p, 1 - p) * 0.72);
-      const top = level - amp * 1.25;
+      const surge = ease((sec-56)/0.55)*ease((59.82-sec)/0.5);
+      const reverse = ease((sec-58.05)/1.72);
+      const amp = ebb ? 10*energy*surge : Math.min(waveAmp * envelope, height * Math.min(fill, 1 - fill) * 0.72);
+      const { front, back, foam, crestY, frothBand } = buildSurf(
+        level, amp, t, drift - 18*reverse, swell - 9*reverse, sec, energy);
+      const top = ebb ? crestY - amp * 0.15 : level - amp * 1.25;
       const depth = geo.innerBottom + 4 - top;
       const water = WATER_COLORS[appearance.waterColor] || WATER_COLORS.white;
       const clear = water.kind === 'liquid';
-      const { front, back, foam } = buildSurf(level, amp, t, drift, swell);
+      if (ebb) {
+        drawBeads(sec,energy,sprayColor());
+      }
 
       if (amp) {
         const wash = wctx.createLinearGradient(0, top, 0, level + amp);
@@ -411,7 +713,7 @@ const TickFlow = (() => {
         wctx.fillStyle = wash;
         wctx.fill(below(back));
       }
-      if (amp > 0) drawSpray(t, level, amp, drift, swell);
+      if (amp > 0 && !ebb) drawSpray(t, level, amp, drift, swell);
       wctx.clip(below(front));
       if (clear) {
         drawClearWater(top, depth, t, amp);
@@ -436,6 +738,10 @@ const TickFlow = (() => {
         wctx.globalAlpha = Math.min(0.74, amp / 7);
         wctx.lineWidth = 1.15;
         wctx.stroke(foam);
+        if (ebb) {
+          wctx.fillStyle = '#f3ffff';
+          wctx.fill(frothBand);
+        }
       }
     }
 
@@ -751,13 +1057,21 @@ const TickFlow = (() => {
       airborne.length = 0;
       painters[appearance.secondsEffect](seconds / 60, now.getTime());
       wctx.restore();
+      const breaking = appearance.secondsEffect === 'water' && seconds >= 56 && seconds < 60;
+      if (breaking && !appearance.waterOverflow) drawBreakers(wctx,seconds,waveEnergy(),sprayColor());
       maskContent();
 
-      // 先合成笔画和描边，再画已被阵风卷出字形的纸片。
+      // 允许溢出时让浪唇和水花绕过字形蒙版，描边始终压在水面上方。
       fctx.setTransform(1, 0, 0, 1, 0, 0);
       fctx.globalCompositeOperation = 'source-over';
       fctx.clearRect(0, 0, faceEl.width, faceEl.height);
+      // 在亚像素水位收尾时淡出抗锯齿边缘，换字前后都保留完整描边。
+      if (appearance.secondsEffect === 'water') {
+        fctx.globalAlpha = ease(seconds/0.28)*ease((60-seconds)/0.22);
+      }
       fctx.drawImage(waterEl, 0, 0);
+      fctx.globalAlpha = 1;
+      if (breaking && appearance.waterOverflow) drawBreakers(fctx,seconds,waveEnergy(),sprayColor());
       fctx.drawImage(edgeEl, 0, 0);
       if (airborne.length) {
         fctx.save();

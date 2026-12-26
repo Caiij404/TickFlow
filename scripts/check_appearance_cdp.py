@@ -241,7 +241,7 @@ def main():
         clock.call("Page.enable")
         # 先记下用户当前外观（测试结束后原样还原），测试本身从默认外观开始
         cur = dump_cfg().get("appearance")
-        default_ap = {"clockScale": 100, "paperPalette": "fiesta", "paperSize": 50, "paperDrift": 55, "paperOverflow": True, "digitStyle": "square", "secondsEffect": "water", "waveSpeed": 50, "fatness": 25, "outlineColor": "black", "waterColor": "white", "waveStrength": 40}
+        default_ap = {"clockScale": 100, "paperPalette": "fiesta", "paperSize": 50, "paperDrift": 55, "paperOverflow": True, "waterOverflow": True, "digitStyle": "square", "secondsEffect": "water", "waveSpeed": 50, "fatness": 25, "outlineColor": "black", "waterColor": "white", "waveStrength": 40}
         saved_ap = {**default_ap, **(cur or {})}
         log("config.appearance at start=%s (测试结束后还原)" % cur)
         if cur and cur != default_ap:
