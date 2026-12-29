@@ -232,6 +232,26 @@ const TickFlow = (() => {
       ectx.globalCompositeOperation = 'destination-out';
       ectx.drawImage(maskEl, 0, 0);
       ectx.globalCompositeOperation = 'source-over';
+      if (fitWindow) geo.bounds = measureOutline();
+    }
+
+    // 仅换字、换字形或改变分辨率时读取静态描边。忽略低透明度的投影，
+    // 四边各保留一个设备像素给抗锯齿，坐标换回画布设计单位。
+    function measureOutline() {
+      const { width, height } = edgeEl;
+      const pixels = ectx.getImageData(0, 0, width, height).data;
+      let left = width, right = -1, top = height, bottom = -1;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0, i = y*width*4+3; x < width; x++, i+=4) {
+          if (pixels[i] < 112) continue;
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = y;
+        }
+      }
+      if (right < left) return null;
+      return [(left-1)/dpr, (top-1)/dpr, (right+2)/dpr, (bottom+2)/dpr];
     }
 
     function resize() {
@@ -1042,6 +1062,9 @@ const TickFlow = (() => {
       fctx.setTransform(dpr,0,0,dpr,0,0);
       sand.dust(fctx,s,geo,maskEl,dpr);
       sand.hourglass(fctx,s,outlineCss);
+      // 换分扫沙和归零光晕临时使用完整动效空间。
+      return s.ended || (!s.first && s.t < 1) || (s.minutes > 1 && s.seconds < 0.72)
+        ? null : geo.bounds;
     }
 
     // 每个动效只负责画内容，共用时间进度、字形蒙版和外轮廓。
@@ -1081,6 +1104,7 @@ const TickFlow = (() => {
         }
         fctx.restore();
       }
+      return airborne.length || (breaking && appearance.waterOverflow) ? null : geo.bounds;
     }
 
     function maskContent() {
